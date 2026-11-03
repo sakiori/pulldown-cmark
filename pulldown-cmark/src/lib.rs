@@ -115,8 +115,8 @@ use core::fmt::Display;
 
 pub use crate::{
     parse::{
-        BrokenLink, BrokenLinkCallback, DefaultParserCallbacks, LinkDef, OffsetIter, Parser,
-        ParserCallbacks, RefDefs,
+        BrokenLink, BrokenLinkCallback, DefaultParserCallbacks, LinkDef, LinkSpans, OffsetIter,
+        Parser, ParserCallbacks, RefDefs,
     },
     strings::{CowStr, InlineStr},
     utils::*,
