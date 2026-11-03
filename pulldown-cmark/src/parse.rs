@@ -2902,6 +2902,37 @@ mod test {
     }
 
     #[test]
+    fn task_list_marker_offsets_inside_parent() {
+        // In a loose item the marker is the first child of the paragraph, whose range
+        // used to begin after it.
+        for (doc, parent) in [
+            ("- [ ] a\n\n- [x] b\n", ["[ ] a\n", "[x] b\n"]),
+            ("- [ ] a\n- [x] b\n", ["- [ ] a\n", "- [x] b\n"]),
+            ("> - [ ] *a*\n>\n> - [x] b", ["[ ] *a*\n", "[x] b"]),
+            ("* [ ]\n  a\n* [x]\n  b\n", ["* [ ]\n  a\n", "* [x]\n  b\n"]),
+        ] {
+            let mut stack = Vec::new();
+            let mut parents = Vec::new();
+            for (event, range) in parser_with_extensions(doc).into_offset_iter() {
+                match event {
+                    Event::Start(_) => stack.push(range),
+                    Event::End(_) => {
+                        stack.pop();
+                    }
+                    Event::TaskListMarker(_) => {
+                        let enclosing = stack.last().unwrap();
+                        assert!(enclosing.start <= range.start && range.end <= enclosing.end);
+                        assert!(doc[range].starts_with('['));
+                        parents.push(&doc[enclosing.clone()]);
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(parents, parent, "{doc:?}");
+        }
+    }
+
+    #[test]
     fn footnote_offsets() {
         let range = parser_with_extensions("Testing this[^1] out.\n\n[^1]: Footnote.")
             .into_offset_iter()
