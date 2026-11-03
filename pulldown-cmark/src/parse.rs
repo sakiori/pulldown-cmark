@@ -1049,6 +1049,17 @@ impl<'input> ParserInner<'input> {
                 // leaves image openers alone, so drop the enclosing `![[` too,
                 // or each of them would rescan this body as its own target.
                 self.wikilink_stack.clear();
+                // The first `]` popped one opener; the wikilink's own and any
+                // unclosed ones inside it are closed too, or a later `]` would
+                // match them as if they were still open.
+                while self
+                    .link_stack
+                    .inner
+                    .last()
+                    .is_some_and(|el| el.node >= tos.node)
+                {
+                    self.link_stack.pop();
+                }
                 return Some(tos.node);
             }
         }
@@ -3284,6 +3295,32 @@ text
             Event::End(TagEnd::Paragraph),
         ];
         assert_eq!(&events, &expected);
+    }
+
+    #[test]
+    fn wikilink_closes_its_brackets() {
+        // The wikilink's own opener used to stay open, so a later `](c)` turned the
+        // embed into an image of `c`, and a stale `[` took the `]` of an image.
+        for (input, expected) in [
+            ("![[a]] b](c)", vec![("a", 0..6)]),
+            ("![x [[a]] y](z)", vec![("z", 0..15), ("a", 4..9)]),
+            ("[x [[a]] y](z)", vec![("a", 3..8)]),
+        ] {
+            let links: Vec<_> = Parser::new_ext(input, Options::ENABLE_WIKILINKS)
+                .into_offset_iter()
+                .filter_map(|(event, range)| match event {
+                    Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
+                        Some((dest_url, range))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let expected: Vec<_> = expected
+                .into_iter()
+                .map(|(dest, range)| (CowStr::Borrowed(dest), range))
+                .collect();
+            assert_eq!(links, expected, "{input:?}");
+        }
     }
 
     #[test]
