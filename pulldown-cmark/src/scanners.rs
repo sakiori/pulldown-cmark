@@ -708,6 +708,12 @@ pub(crate) fn scan_table_head(data: &[u8]) -> (usize, Vec<Alignment>) {
     if spaces > 3 || i == data.len() {
         return (0, vec![]);
     }
+    // A `-` followed by a space or tab starts a list item, which interrupts the paragraph
+    // before the line can be a delimiter row: GFM reads `a | b` over `- | -` as a
+    // paragraph and a list item.
+    if data[i] == b'-' && matches!(data.get(i + 1), Some(b' ' | b'\t')) {
+        return (0, vec![]);
+    }
     let mut cols = vec![];
     let mut active_col = Alignment::None;
     let mut start_col = true;

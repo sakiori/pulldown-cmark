@@ -365,15 +365,15 @@ b</p>
 
 
 Test case based on <https://github.com/github/cmark-gfm/issues/333>.
-Normally, we'd follow GFM's lead, but this one seems like a bug,
-and Pandoc, the other big, authoritative Extended Markdown parser,
-treats it as a table.
+A `-` followed by a space starts a list item, which interrupts the
+paragraph before the line could be a delimiter row. This follows GFM,
+as GitHub renders it, though Pandoc treats it as a table.
 
 Like the example above showing interruption, this ambiguity is tested:
 
 | Implementation     -> | parsed as |
 | --------------------- | --------- |
-| **pulldown-cmark**    | table     |
+| **pulldown-cmark**    | list      |
 | github/cmark-gfm      | list      |
 | pycmarkgfm            | list      |
 | markdown-it           | table     |
@@ -394,9 +394,11 @@ a | b
 - | -
 1 | 2
 .
-<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody>
-<tr><td>1</td><td>2</td></tr>
-</tbody></table>
+<p>a | b</p>
+<ul>
+<li>| -
+1 | 2</li>
+</ul>
 ````````````````````````````````
 
 
@@ -765,4 +767,27 @@ moo | moo
 <ol start="2">
 <li></li>
 </ol>
+````````````````````````````````
+
+A list item interrupts a header row with pipes on both ends the same way.
+Without a space after the `-` the line is a delimiter row.
+
+```````````````````````````````` example
+| a | b |
+- | - |
+.
+<p>| a | b |</p>
+<ul>
+<li>| - |</li>
+</ul>
+````````````````````````````````
+
+```````````````````````````````` example
+a | b
+-| -
+x | yy
+.
+<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody>
+<tr><td>x</td><td>yy</td></tr>
+</tbody></table>
 ````````````````````````````````

@@ -2983,6 +2983,28 @@ mod test {
     }
 
     #[test]
+    fn list_item_is_not_a_table_delimiter_row() {
+        let doc = "a | b\n- | -\nx | yy\n";
+        let blocks: Vec<_> = parser_with_extensions(doc)
+            .into_offset_iter()
+            .filter_map(|(event, range)| match event {
+                Event::Start(tag @ (Tag::Paragraph | Tag::List(_) | Tag::Item | Tag::Table(_))) => {
+                    Some((tag, &doc[range]))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            blocks,
+            [
+                (Tag::Paragraph, "a | b\n"),
+                (Tag::List(None), "- | -\nx | yy\n"),
+                (Tag::Item, "- | -\nx | yy\n"),
+            ]
+        );
+    }
+
+    #[test]
     fn table_cell_span() {
         let markdown = "a|b|c\n--|--|--\na|  |c";
         let event_offset = parser_with_extensions(markdown)

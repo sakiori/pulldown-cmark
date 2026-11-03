@@ -311,9 +311,11 @@ fn table_test_14() {
 - | -
 1 | 2
 "##;
-    let expected = r##"<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody>
-<tr><td>1</td><td>2</td></tr>
-</tbody></table>
+    let expected = r##"<p>a | b</p>
+<ul>
+<li>| -
+1 | 2</li>
+</ul>
 "##;
 
     test_markdown_html(original, expected, false, false, false, false, false, false, false, false, false);
@@ -626,6 +628,34 @@ moo | moo
 <ol start="2">
 <li></li>
 </ol>
+"##;
+
+    test_markdown_html(original, expected, false, false, false, false, false, false, false, false, false);
+}
+
+#[test]
+fn table_test_29() {
+    let original = r##"| a | b |
+- | - |
+"##;
+    let expected = r##"<p>| a | b |</p>
+<ul>
+<li>| - |</li>
+</ul>
+"##;
+
+    test_markdown_html(original, expected, false, false, false, false, false, false, false, false, false);
+}
+
+#[test]
+fn table_test_30() {
+    let original = r##"a | b
+-| -
+x | yy
+"##;
+    let expected = r##"<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody>
+<tr><td>x</td><td>yy</td></tr>
+</tbody></table>
 "##;
 
     test_markdown_html(original, expected, false, false, false, false, false, false, false, false, false);
