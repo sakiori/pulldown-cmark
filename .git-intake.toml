@@ -1,0 +1,23 @@
+integration = "main"
+publish = { remote = "origin", via = "merge-request" }
+install = "cargo fetch --locked"
+# The steps of upstream's .github/workflows/rust.yml, with its RUSTFLAGS, on the stable toolchain
+# and on the MSRV, which needs a rustup toolchain named 1.71.1, and the wasm32-unknown-unknown
+# target for wasm.
+checks = [
+  { name = "fmt", run = "cargo fmt --check" },
+  { name = "test", run = "export RUSTFLAGS='-D warnings' && cargo build --workspace && cargo test --workspace" },
+  { name = "test-simd-gen-tests", run = "RUSTFLAGS='-D warnings' cargo test --features=simd,gen-tests" },
+  { name = "test-serde", run = "RUSTFLAGS='-D warnings' cargo test --features=serde" },
+  { name = "test-no-std", run = "RUSTFLAGS='-D warnings' cargo test --no-default-features --features hashbrown" },
+  { name = "msrv", run = "export RUSTFLAGS='-D warnings' RUSTUP_TOOLCHAIN=1.71.1 && cargo build && cargo test && cargo test --features=simd,gen-tests && cargo test --features=serde && cargo test --no-default-features --features hashbrown" },
+  { name = "dos-regressions", run = "cd dos-fuzzer && RUSTFLAGS='-D warnings' cargo run --release -- --regressions" },
+  { name = "bench", run = "cd bench && RUSTFLAGS='-D warnings' cargo check --benches" },
+  { name = "wasm", run = "RUSTFLAGS='-D warnings' cargo build --package pulldown-cmark --target wasm32-unknown-unknown" },
+]
+
+[[upstream]]
+name = "pulldown-cmark"
+url = "https://github.com/pulldown-cmark/pulldown-cmark.git"
+branch = "main"
+mode = "follow"
