@@ -750,6 +750,7 @@ impl<'input> ParserInner<'input> {
                             if tos.ty == LinkStackTy::Link {
                                 self.disable_all_links();
                             }
+                            self.close_wikilinks_in(tos.node);
                         } else {
                             // ok, so its not an inline link. maybe it is a reference
                             // to a defined link?
@@ -919,6 +920,7 @@ impl<'input> ParserInner<'input> {
                                     if tos.ty == LinkStackTy::Link {
                                         self.disable_all_links();
                                     }
+                                    self.close_wikilinks_in(tos.node);
                                 }
                             }
                         }
@@ -1252,6 +1254,20 @@ impl<'input> ParserInner<'input> {
     fn disable_all_links(&mut self) {
         self.link_stack.disable_all_links();
         self.wikilink_stack.disable_all_links();
+    }
+
+    /// Drops the wikilink openers from `node` on, which a link or image opened at
+    /// `node` encloses: a `]]` after it can't close a wikilink inside it. (Forming
+    /// a link disables the other wikilink openers, but not those of embeds.)
+    fn close_wikilinks_in(&mut self, node: TreeIndex) {
+        while self
+            .wikilink_stack
+            .inner
+            .last()
+            .is_some_and(|el| el.node >= node)
+        {
+            self.wikilink_stack.pop();
+        }
     }
 
     /// Returns next byte index, url and title.
@@ -3343,6 +3359,40 @@ text
             "Event count should scale linearly with input length; \
              got {n1} events for 1× and {n8} events for 8× ({}× ratio, expected ≤20×)",
             n8 / n1.max(1)
+        );
+    }
+
+    #[test]
+    fn wikilink_opened_inside_an_image() {
+        // A `[[` inside the text of an image or a link can't be closed after it; the
+        // wikilink used to reach from inside it past its end, taking `x<b>z` along.
+        let events: Vec<_> = Parser::new_ext("[![[]z] ]()]]", Options::ENABLE_WIKILINKS)
+            .into_offset_iter()
+            .filter(|(event, _)| matches!(event, Event::Start(_)))
+            .map(|(_, range)| range)
+            .collect();
+        assert_eq!(events, [0..13, 0..11]);
+
+        let input = "![[[].]c]()]]x<b>z";
+        let events: Vec<_> = Parser::new_ext(input, Options::ENABLE_WIKILINKS)
+            .into_offset_iter()
+            .filter(|(event, _)| !matches!(event, Event::Text(_)))
+            .collect();
+        let image = Event::Start(Tag::Image {
+            link_type: LinkType::Inline,
+            dest_url: CowStr::Borrowed(""),
+            title: CowStr::Borrowed(""),
+            id: CowStr::Borrowed(""),
+        });
+        assert_eq!(
+            events,
+            [
+                (Event::Start(Tag::Paragraph), 0..18),
+                (image, 0..11),
+                (Event::End(TagEnd::Image), 0..11),
+                (Event::InlineHtml(CowStr::Borrowed("<b>")), 14..17),
+                (Event::End(TagEnd::Paragraph), 0..18),
+            ]
         );
     }
 
