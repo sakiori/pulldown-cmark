@@ -995,6 +995,16 @@ impl<'input> ParserInner<'input> {
                     } else {
                         let body_node = scan_nodes_to_ix(&self.tree, Some(body_node), rest);
                         if let Some(body_node) = body_node {
+                            // The pipe is found in the raw text, so it can be
+                            // inside a code span, an autolink or inline HTML;
+                            // only its text after the pipe is displayed then.
+                            let item = &mut self.tree[body_node].item;
+                            if item.start < rest && !matches!(item.body, ItemBody::Text { .. }) {
+                                item.body = ItemBody::Text {
+                                    backslash_escaped: false,
+                                };
+                                self.tree[body_node].child = None;
+                            }
                             // break node so passes can actually format
                             // the display text
                             self.tree[body_node].item.start = rest;
@@ -3283,6 +3293,53 @@ text
             Event::End(TagEnd::BlockQuote(None)),
         ];
         assert_eq!(&events, &expected);
+    }
+
+    #[test]
+    fn wikilink_pipe_inside_an_inline() {
+        // The pipe splits the raw text even inside an autolink, a code span or
+        // inline HTML, whose text after the pipe is the display text; an autolink
+        // after the pipe is displayed whole.
+        let link = |dest| {
+            Event::Start(Tag::Link {
+                link_type: LinkType::WikiLink { has_pothole: true },
+                dest_url: CowStr::Borrowed(dest),
+                title: CowStr::Borrowed(""),
+                id: CowStr::Borrowed(""),
+            })
+        };
+        let autolink = Event::Start(Tag::Link {
+            link_type: LinkType::Autolink,
+            dest_url: CowStr::Borrowed("to:|"),
+            title: CowStr::Borrowed(""),
+            id: CowStr::Borrowed(""),
+        });
+        for (input, expected) in [
+            (
+                "[[<to:|>]]",
+                vec![(link("<to:"), 0..10), (Event::Text(">".into()), 7..8)],
+            ),
+            (
+                "[[`a|b`]]",
+                vec![(link("`a"), 0..9), (Event::Text("b`".into()), 5..7)],
+            ),
+            (
+                "[[a|<to:|>]]",
+                vec![
+                    (link("a"), 0..12),
+                    (autolink, 4..10),
+                    (Event::Text("to:|".into()), 5..9),
+                ],
+            ),
+        ] {
+            let events: Vec<_> = Parser::new_ext(input, Options::ENABLE_WIKILINKS)
+                .into_offset_iter()
+                .filter(|(event, _)| {
+                    matches!(event, Event::Start(Tag::Link { .. }) | Event::Text(_))
+                })
+                .collect();
+            assert_eq!(events, expected, "{input:?}");
+        }
     }
 
     #[test]
