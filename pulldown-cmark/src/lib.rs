@@ -798,6 +798,30 @@ bitflags::bitflags! {
         /// [CommonMark CJK-friendly amendments/extension](https://github.com/tats-u/markdown-cjk-friendly/blob/main/specification.md),
         /// enabling emphasis around CJK characters without surrounding whitespace.
         const ENABLE_CJK_FRIENDLY_EMPHASIS = 1 << 18;
+        /// GitHub Flavored Markdown extended autolinks: `www.` addresses, `http://`,
+        /// `https://` and `ftp://` URLs, and email addresses (also with a `mailto:` or
+        /// `xmpp:` scheme) are links in running text, without the `<` and `>` of
+        /// CommonMark autolinks.
+        ///
+        /// ```markdown
+        /// Visit www.commonmark.org/help, https://example.org/a_b_ or foo@bar.baz.
+        /// ```
+        ///
+        /// They are recognised while inline items are parsed, as by GitHub's renderer:
+        /// in `https://example.org/a_b_` the underscores are part of the address, not
+        /// emphasis. Trailing punctuation, unmatched closing parentheses and an
+        /// entity-like `&name;` are left out of the link. No autolink is recognised in
+        /// code spans, raw HTML or the text of a link or image, and no `www.` or URL
+        /// autolink after a `[` that is still open.
+        ///
+        /// Each emits `Tag::Link` with an empty title and id, and the event range is
+        /// the address as written. A bare email address has [`LinkType::Email`] and a
+        /// `dest_url` without `mailto:`, like `<foo@bar.baz>`; every other address has
+        /// [`LinkType::Autolink`], with `http://` in front of a `www.` address.
+        ///
+        /// Not part of [`Options::ENABLE_GFM`], so documents parsed with that option
+        /// keep their events.
+        const ENABLE_AUTOLINKS = 1 << 19;
     }
 }
 

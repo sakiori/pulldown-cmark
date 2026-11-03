@@ -120,6 +120,7 @@ pub fn main() -> std::io::Result<()> {
         "enable-cjk-friendly-emphasis",
         "enable CJK-friendly emphasis",
     );
+    opts.optflag("", "enable-autolinks", "enable GFM extended autolinks");
 
     let matches = match opts.parse(&args[1..]) {
         Ok(m) => m,
@@ -184,6 +185,9 @@ pub fn main() -> std::io::Result<()> {
     }
     if matches.opt_present("enable-cjk-friendly-emphasis") {
         opts.insert(Options::ENABLE_CJK_FRIENDLY_EMPHASIS);
+    }
+    if matches.opt_present("enable-autolinks") {
+        opts.insert(Options::ENABLE_AUTOLINKS);
     }
 
     let mut input = String::new();

@@ -75,6 +75,10 @@ pub(crate) enum ItemBody {
     // bool indicates whether or not the preceding section could be a reference
     MaybeLinkClose(bool),
     MaybeImage,
+    // the start of a GFM extended autolink: `www.`, `scheme://` or `local@`
+    MaybeAutolink,
+    // text in front of `_` delimiters that may start the local part of an email
+    MaybeEmailLocalPart,
 
     // These are inline items after resolution.
     Emphasis,
@@ -151,6 +155,8 @@ impl ItemBody {
                 | MaybeLinkOpen
                 | MaybeLinkClose(..)
                 | MaybeImage
+                | MaybeAutolink
+                | MaybeEmailLocalPart
         )
     }
     fn is_inline(&self) -> bool {
@@ -165,6 +171,8 @@ impl ItemBody {
                 | MaybeLinkOpen
                 | MaybeLinkClose(..)
                 | MaybeImage
+                | MaybeAutolink
+                | MaybeEmailLocalPart
                 | Emphasis
                 | Strong
                 | Strikethrough
@@ -442,8 +450,11 @@ impl<'input> ParserInner<'input> {
     ///
     /// Note: there's some potential for optimization here, but that's future work.
     fn handle_inline(&mut self, callbacks: &mut dyn ParserCallbacks<'input>) {
-        self.handle_inline_pass1(callbacks);
+        let email_autolinks = self.handle_inline_pass1(callbacks);
         self.handle_emphasis_and_hard_break();
+        if email_autolinks {
+            self.handle_email_autolinks();
+        }
     }
 
     /// Handle inline HTML, code spans, and links.
@@ -451,7 +462,10 @@ impl<'input> ParserInner<'input> {
     /// This function handles both inline HTML and code spans, because they have
     /// the same precedence. It also handles links, even though they have lower
     /// precedence, because the URL of links must not be processed.
-    fn handle_inline_pass1(&mut self, callbacks: &mut dyn ParserCallbacks<'input>) {
+    ///
+    /// Returns whether email autolink markers are left to resolve after emphasis.
+    fn handle_inline_pass1(&mut self, callbacks: &mut dyn ParserCallbacks<'input>) -> bool {
+        let mut email_autolinks = false;
         let mut cur = self.tree.cur();
         let mut prev = None;
 
@@ -943,6 +957,9 @@ impl<'input> ParserInner<'input> {
                         }
                     }
                 }
+                ItemBody::MaybeAutolink => {
+                    email_autolinks |= self.handle_extended_autolink(block_text, cur_ix);
+                }
                 _ => {}
             }
             prev = cur;
@@ -952,6 +969,7 @@ impl<'input> ParserInner<'input> {
         self.wikilink_stack.clear();
         self.code_delims.clear();
         self.math_delims.clear();
+        email_autolinks
     }
 
     /// Handles a wikilink.
@@ -1102,6 +1120,224 @@ impl<'input> ParserInner<'input> {
         }
 
         None
+    }
+
+    /// Resolves a `www.` or URL autolink marker left by the first pass. Like a
+    /// `<...>` autolink, the link takes the place of the inline items its address
+    /// spans, so emphasis or code delimiters inside the address are never parsed;
+    /// items resolved before it, such as a code span, have already consumed the
+    /// marker. As in cmark-gfm, nothing is autolinked inside the brackets of a
+    /// potential link or image. Email markers are left for
+    /// [`Self::handle_email_autolinks`], and `true` returned for them.
+    fn handle_extended_autolink(&mut self, block_text: &'input str, cur_ix: TreeIndex) -> bool {
+        let start = self.tree[cur_ix].item.start;
+        let marker_end = self.tree[cur_ix].item.end;
+        let autolink = if self.text.as_bytes()[marker_end - 1] == b'@' {
+            return true;
+        } else if !self.link_stack.inner.is_empty() || marker_end > block_text.len() {
+            // past the end of the block are only items of a link or image that
+            // was formed around an earlier one's opener
+            None
+        } else {
+            scan_extended_autolink(block_text, start, marker_end)
+        };
+        self.make_extended_autolink(cur_ix, autolink);
+        false
+    }
+
+    /// Resolves email autolink markers once links and emphasis are resolved. As
+    /// in cmark-gfm, which finds email addresses in the text nodes left by inline
+    /// parsing, an address lies in plain text outside a link's text: `_a@b.cd_` is
+    /// an emphasised link, while an unmatched `_` invalidates `a@b.cd_` and
+    /// starts `_a@b.cd`.
+    fn handle_email_autolinks(&mut self) {
+        let text = self.text;
+        let in_link = matches!(
+            self.tree[self.tree.peek_up().unwrap()].item.body,
+            ItemBody::Link(..) | ItemBody::Image(..)
+        );
+        let mut chains = Vec::new();
+        let mut cur = self.tree.cur();
+        // the first node and the end of the text before `cur` that an email's
+        // local part can extend over: unmatched `_` delimiters and the local-part
+        // text the first pass split off in front of them
+        let mut local_run: Option<(TreeIndex, usize)> = None;
+        loop {
+            let Some(mut cur_ix) = cur else {
+                cur = chains.pop();
+                local_run = None;
+                if cur.is_none() {
+                    break;
+                }
+                continue;
+            };
+            let item = &self.tree[cur_ix].item;
+            let local_run_before = local_run.filter(|&(_, end)| end == item.start);
+            local_run = None;
+            match item.body {
+                ItemBody::MaybeAutolink | ItemBody::MaybeEmailLocalPart if in_link => {
+                    self.make_extended_autolink(cur_ix, None);
+                }
+                ItemBody::MaybeAutolink => {
+                    let marker_end = item.end;
+                    if let Some((first, _)) = local_run_before {
+                        self.tree[first].item.end = marker_end;
+                        self.tree[first].item.body = ItemBody::MaybeAutolink;
+                        self.tree[first].next = self.tree[cur_ix].next;
+                        cur_ix = first;
+                    }
+                    // The domain is in the text after the `@`, which can run into
+                    // the local part of another address but not past its `@`.
+                    let mut text_end = marker_end;
+                    let mut next = self.tree[cur_ix].next;
+                    while let Some(ix) = next.filter(|&ix| self.tree[ix].item.start == text_end) {
+                        match self.tree[ix].item.body {
+                            ItemBody::Text { .. } | ItemBody::MaybeEmailLocalPart => {
+                                next = self.tree[ix].next;
+                            }
+                            ItemBody::MaybeAutolink => next = None,
+                            _ => break,
+                        }
+                        text_end = self.tree[ix].item.end;
+                    }
+                    let autolink = scan_extended_autolink(
+                        &text[..text_end],
+                        self.tree[cur_ix].item.start,
+                        marker_end,
+                    );
+                    self.make_extended_autolink(cur_ix, autolink);
+                }
+                ItemBody::MaybeEmailLocalPart => {
+                    let first = local_run_before.map_or(cur_ix, |(first, _)| first);
+                    local_run = Some((first, item.end));
+                    self.tree[cur_ix].item.body = ItemBody::Text {
+                        backslash_escaped: false,
+                    };
+                }
+                ItemBody::Text { .. } if text.as_bytes()[item.start..item.end] == *b"_" => {
+                    let first = local_run_before.map_or(cur_ix, |(first, _)| first);
+                    local_run = Some((first, item.end));
+                }
+                // their text was in brackets, where nothing is autolinked
+                ItemBody::Link(..) | ItemBody::Image(..) => {}
+                _ => chains.extend(self.tree[cur_ix].child),
+            }
+            cur = self.tree[cur_ix].next;
+        }
+    }
+
+    /// Turns an extended autolink marker into the link scanned from it, or into
+    /// text if there is none.
+    fn make_extended_autolink(
+        &mut self,
+        cur_ix: TreeIndex,
+        autolink: Option<(usize, CowStr<'input>, LinkType)>,
+    ) {
+        let start = self.tree[cur_ix].item.start;
+        let marker_end = self.tree[cur_ix].item.end;
+        let next = self.tree[cur_ix].next;
+        let Some((end, dest_url, link_type)) = autolink else {
+            self.tree[cur_ix].item.body = ItemBody::Text {
+                backslash_escaped: false,
+            };
+            if let Some(next_ix) = next.filter(|&ix| {
+                self.tree[ix].item.start == marker_end
+                    && self.tree[ix].item.body
+                        == ItemBody::Text {
+                            backslash_escaped: false,
+                        }
+            }) {
+                self.tree[cur_ix].item.end = self.tree[next_ix].item.end;
+                self.tree[cur_ix].next = self.tree[next_ix].next;
+            }
+            return;
+        };
+
+        let node_after = if end < marker_end {
+            // `www..` links only `www`
+            let rest = self.tree.create_node(Item {
+                start: end,
+                end: marker_end,
+                body: ItemBody::Text {
+                    backslash_escaped: false,
+                },
+            });
+            self.tree[rest].next = next;
+            Some(rest)
+        } else {
+            let mut node = scan_nodes_to_ix(&self.tree, next, end);
+            if let Some(node_ix) = node.filter(|&ix| self.tree[ix].item.start < end) {
+                // What is left of an item the link ends in, such as the `;` of
+                // `&#123;`, is text; a hard break whose backslash ends the link is
+                // a soft break, as in cmark-gfm. The local part of the next email
+                // address starts after this one.
+                let bytes = self.text.as_bytes();
+                let item = &mut self.tree[node_ix].item;
+                let at = item.end - 1;
+                let mut local_start = None;
+                match item.body {
+                    ItemBody::HardBreak(_) => item.body = ItemBody::SoftBreak,
+                    // it can still extend the next email address
+                    ItemBody::MaybeEmailLocalPart => {}
+                    ItemBody::MaybeAutolink if bytes[at] == b'@' => {
+                        local_start = Some(scan_email_local_part(bytes, end, at).0);
+                    }
+                    _ => {
+                        item.body = ItemBody::Text {
+                            backslash_escaped: false,
+                        };
+                    }
+                }
+                item.start = end;
+                match local_start {
+                    Some(local_start) if local_start == at => {
+                        item.body = ItemBody::Text {
+                            backslash_escaped: false,
+                        };
+                    }
+                    Some(local_start) if local_start > end => {
+                        item.start = local_start;
+                        let text_ix = self.tree.create_node(Item {
+                            start: end,
+                            end: local_start,
+                            body: ItemBody::Text {
+                                backslash_escaped: false,
+                            },
+                        });
+                        self.tree[text_ix].next = Some(node_ix);
+                        node = Some(text_ix);
+                    }
+                    _ => {}
+                }
+            }
+            node
+        };
+        let link_text = &self.text[start..end];
+        let body = if link_text.contains('\0') {
+            ItemBody::SynthesizeText(
+                self.allocs
+                    .allocate_cow(CowStr::from_replace_nuls(link_text)),
+            )
+        } else {
+            ItemBody::Text {
+                backslash_escaped: false,
+            }
+        };
+        let text_node = self.tree.create_node(Item { start, end, body });
+        let link_ix = self
+            .allocs
+            .allocate_link(link_type, dest_url, "".into(), "".into());
+        self.allocs.set_link_spans(
+            link_ix,
+            LinkSpans {
+                dest_span: start..end,
+                title_span: None,
+            },
+        );
+        self.tree[cur_ix].item.body = ItemBody::Link(link_ix);
+        self.tree[cur_ix].item.end = end;
+        self.tree[cur_ix].child = Some(text_node);
+        self.tree[cur_ix].next = node_after;
     }
 
     fn handle_emphasis_and_hard_break(&mut self) {

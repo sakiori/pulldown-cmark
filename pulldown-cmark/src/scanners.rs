@@ -1524,6 +1524,223 @@ fn scan_email(text: &str, start_ix: usize) -> Option<(usize, CowStr<'_>)> {
     Some((start_ix + i + 1, text[start_ix..(start_ix + i)].into()))
 }
 
+/// Returns the span of the marker that may begin a GFM extended autolink around
+/// the byte at `ix` (`w`, `:` or `@`): `www.`, an `http`, `https` or `ftp` scheme
+/// with its `://`, or an email local part with its `@`. Rewinding stops at
+/// `text_start`. Whether the marker becomes a link depends on the inlines around
+/// it and is decided during inline parsing.
+pub(crate) fn scan_extended_autolink_marker(
+    text: &str,
+    line_start: usize,
+    text_start: usize,
+    ix: usize,
+) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let (start, end) = match bytes[ix] {
+        b'w' => {
+            let boundary = ix == line_start
+                || matches!(bytes[ix - 1], b'*' | b'_' | b'~' | b'(')
+                || is_ascii_whitespace(bytes[ix - 1]);
+            if !boundary || !bytes[ix..].starts_with(b"www.") {
+                return None;
+            }
+            (ix, ix + 4)
+        }
+        b':' => {
+            if !bytes[ix + 1..].starts_with(b"//") {
+                return None;
+            }
+            let start = ix - scan_rev_while(&bytes[text_start..ix], is_ascii_alpha);
+            let scheme = &bytes[start..ix];
+            if !["http", "https", "ftp"]
+                .iter()
+                .any(|s| scheme.eq_ignore_ascii_case(s.as_bytes()))
+            {
+                return None;
+            }
+            (start, ix + 3)
+        }
+        _ => {
+            let (start, _, _) = scan_email_local_part(bytes, text_start, ix);
+            // The domain is bounded by the inlines after it, so this is only a
+            // quick check that one is there.
+            let domain = &bytes[ix + 1..];
+            let len = scan_while(domain, |c| {
+                is_ascii_alphanumeric(c) || matches!(c, b'.' | b'-' | b'_' | b'/')
+            });
+            let has_period = domain[..len]
+                .windows(2)
+                .any(|w| w[0] == b'.' && is_ascii_alphanumeric(w[1]));
+            // The local part may also be in `_` delimiters before the text.
+            let after_delimiters = ix == text_start && ix > 0 && bytes[ix - 1] == b'_';
+            if (start == ix && !after_delimiters) || !has_period {
+                return None;
+            }
+            return Some((start, ix + 1));
+        }
+    };
+    is_valid_autolink_domain(&text[end..], bytes[ix] == b':').then_some((start, end))
+}
+
+/// Scans the GFM extended autolink whose marker (see
+/// [`scan_extended_autolink_marker`]) spans `start..marker_end`, up to the end of
+/// `text`. Returns the end of the link, its destination and type: `Email` for a
+/// bare email address (without `mailto:`, as for `<john@example.org>`), otherwise
+/// `Autolink`.
+pub(crate) fn scan_extended_autolink(
+    text: &str,
+    start: usize,
+    marker_end: usize,
+) -> Option<(usize, CowStr<'_>, LinkType)> {
+    let bytes = text.as_bytes();
+    if bytes[marker_end - 1] == b'@' {
+        return scan_extended_email_autolink(text, start, marker_end - 1);
+    }
+    let www = bytes[marker_end - 1] == b'.';
+    if !is_valid_autolink_domain(&text[marker_end..], !www) {
+        return None;
+    }
+    let end = marker_end
+        + scan_while(&bytes[marker_end..], |c| {
+            !is_ascii_whitespace(c) && c != b'<'
+        });
+    let end = start + autolink_delim(&bytes[start..end]);
+    let link = &text[start..end];
+    let dest = if www {
+        let mut dest = String::with_capacity(link.len() + 7);
+        dest.push_str("http://");
+        dest.push_str(link);
+        CowStr::from_replace_nuls(dest)
+    } else {
+        CowStr::from_replace_nuls(link)
+    };
+    Some((end, dest, LinkType::Autolink))
+}
+
+fn scan_extended_email_autolink(
+    text: &str,
+    start: usize,
+    at: usize,
+) -> Option<(usize, CowStr<'_>, LinkType)> {
+    let bytes = text.as_bytes();
+    let (_, mailto, xmpp) = scan_email_local_part(bytes, start, at);
+    if start == at {
+        return None;
+    }
+    let mut end = at + 1;
+    let mut periods = 0;
+    while let Some(&c) = bytes.get(end) {
+        match c {
+            c if is_ascii_alphanumeric(c) => {}
+            b'@' => return None,
+            b'.' if bytes.get(end + 1).is_some_and(u8::is_ascii_alphanumeric) => {
+                periods += 1;
+            }
+            b'/' if xmpp => {}
+            b'-' | b'_' => {}
+            _ => break,
+        }
+        end += 1;
+    }
+    if end - at < 2 || periods == 0 || !is_ascii_alpha(bytes[end - 1]) {
+        return None;
+    }
+    let link_type = if mailto {
+        LinkType::Email
+    } else {
+        LinkType::Autolink
+    };
+    Some((end, text[start..end].into(), link_type))
+}
+
+/// Scans back from the `@` at `at` over an email local part, including a
+/// `mailto:` or `xmpp:` scheme that doesn't continue a word, as cmark-gfm does.
+/// Returns the start, whether the address has no scheme and whether it is
+/// `xmpp:`, which allows a `/resource` after the domain.
+pub(crate) fn scan_email_local_part(
+    bytes: &[u8],
+    text_start: usize,
+    at: usize,
+) -> (usize, bool, bool) {
+    let is_scheme = |end: usize, scheme: &[u8]| {
+        end - text_start >= scheme.len()
+            && bytes[..end].ends_with(scheme)
+            && (end - scheme.len() == text_start
+                || !is_ascii_alphanumeric(bytes[end - scheme.len() - 1]))
+    };
+    let (mut start, mut mailto, mut xmpp) = (at, true, false);
+    while start > text_start {
+        let c = bytes[start - 1];
+        if c == b':' && is_scheme(start, b"mailto:") {
+            mailto = false;
+        } else if c == b':' && is_scheme(start, b"xmpp:") {
+            mailto = false;
+            xmpp = true;
+        } else if !is_ascii_alphanumeric(c) && !matches!(c, b'.' | b'+' | b'-' | b'_') {
+            break;
+        }
+        start -= 1;
+    }
+    (start, mailto, xmpp)
+}
+
+/// Whether `text` starts with a domain an extended autolink accepts: no
+/// underscore in its last two segments, and for a URL a host character first,
+/// for `www.` at least one period. Past ten periods it is accepted regardless, as
+/// in cmark-gfm; stopping there also bounds the rescans of one long domain by its
+/// many `www.` markers.
+fn is_valid_autolink_domain(text: &str, url: bool) -> bool {
+    if url && !text.chars().next().is_some_and(is_autolink_host_char) {
+        return false;
+    }
+    let (mut periods, mut underscores, mut last_underscores) = (0, 0, 0);
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '_' => underscores += 1,
+            '.' if periods == 10 => return true,
+            '.' => {
+                last_underscores = underscores;
+                underscores = 0;
+                periods += 1;
+            }
+            '\\' if !chars.as_str().is_empty() => {}
+            '-' => {}
+            c if is_autolink_host_char(c) => {}
+            _ => break,
+        }
+    }
+    underscores == 0 && last_underscores == 0 && (url || periods > 0)
+}
+
+fn is_autolink_host_char(c: char) -> bool {
+    !c.is_whitespace() && !is_punctuation(c)
+}
+
+/// Returns the length of an extended autolink without its trailing `?`, `!`,
+/// `.`, `,`, `:`, `*`, `_`, `~`, `'` and `"`, unmatched closing parentheses, and
+/// a final `;` or entity-like `&name;`.
+fn autolink_delim(link: &[u8]) -> usize {
+    let opening = link.iter().filter(|&&c| c == b'(').count();
+    let mut closing = link.iter().filter(|&&c| c == b')').count();
+    let mut end = link.len();
+    while end > 0 {
+        match link[end - 1] {
+            b')' if closing > opening => closing -= 1,
+            b'?' | b'!' | b'.' | b',' | b':' | b'*' | b'_' | b'~' | b'\'' | b'"' => {}
+            b';' => {
+                let name = end - 1 - scan_rev_while(&link[..end - 1], is_ascii_alpha);
+                if name < end - 1 && name > 0 && link[name - 1] == b'&' {
+                    end = name;
+                }
+            }
+            _ => break,
+        }
+        end -= 1;
+    }
+    end
+}
+
 /// Scan comment, declaration, or CDATA section, with initial "<!" already consumed.
 /// Returns byte offset on match. `skip_prefixes` gives the length of the container prefixes
 /// (`>`, indentation) at the start of a continuation line; a declaration must not end at the `>`

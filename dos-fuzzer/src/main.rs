@@ -251,6 +251,28 @@ fn regression_test() -> i32 {
     });
     // https://github.com/pulldown-cmark/pulldown-cmark/issues/1154
     check_pattern("*_ ".into());
+    // GFM extended autolinks: many `www.` markers along one domain, addresses
+    // that take the rest of a line, and email markers
+    check_pattern("_www.".into());
+    check_pattern("www.a_".into());
+    check_pattern("http://a.".into());
+    check_pattern("[http://a.b ".into());
+    check_pattern("a.a@".into());
+    check_pattern("_a@b.c_".into());
+    check_pattern("a._x@y.z".into());
+    check_pattern("._@a.b".into());
+    check_pattern(Pattern {
+        prefix: "".into(),
+        repeating_pattern: "a._".into(),
+        suffix: "b@c.de".into(),
+        repeating_pattern_after_suffix: String::new(),
+    });
+    check_pattern(Pattern {
+        prefix: "http://a.b/".into(),
+        repeating_pattern: "&a;".into(),
+        suffix: String::new(),
+        repeating_pattern_after_suffix: String::new(),
+    });
     exit_code
 }
 
