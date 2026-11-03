@@ -2227,7 +2227,11 @@ pub(crate) struct HeadingAttributes<'a> {
 
 /// Keeps track of the reference definitions defined in the document.
 #[derive(Clone, Default, Debug)]
-pub struct RefDefs<'input>(pub(crate) HashMap<LinkLabel<'input>, LinkDef<'input>>);
+pub struct RefDefs<'input>(
+    pub(crate) HashMap<LinkLabel<'input>, LinkDef<'input>>,
+    /// Every definition in source order, including those whose label was already defined.
+    pub(crate) Vec<(LinkLabel<'input>, LinkDef<'input>)>,
+);
 
 /// Keeps track of the footnote definitions defined in the document.
 #[derive(Clone, Default, Debug)]
@@ -2245,6 +2249,22 @@ where
     /// Provides an iterator over all the document's reference definitions.
     pub fn iter(&'s self) -> impl Iterator<Item = (&'s str, &'s LinkDef<'input>)> {
         self.0.iter().map(|(k, v)| (k.as_ref(), v))
+    }
+
+    /// Provides an iterator over every reference definition in the document, in source
+    /// order.
+    ///
+    /// Unlike [`iter`](Self::iter), this includes a definition whose label an earlier
+    /// definition already defined. Such a definition defines nothing, since links and
+    /// [`get`](Self::get) use the first one, but it is part of the source all the same.
+    pub fn iter_all(&'s self) -> impl Iterator<Item = (&'s str, &'s LinkDef<'input>)> {
+        self.1.iter().map(|(k, v)| (k.as_ref(), v))
+    }
+
+    /// Records a definition; the first definition of a label is the one that counts.
+    pub(crate) fn insert(&mut self, label: LinkLabel<'input>, def: LinkDef<'input>) {
+        self.1.push((label.clone(), def.clone()));
+        self.0.entry(label).or_insert(def);
     }
 }
 
@@ -2914,6 +2934,30 @@ mod test {
             .next()
             .unwrap();
         assert_eq!(0..7, range);
+    }
+
+    #[test]
+    fn repeated_link_reference_definition_offsets() {
+        // The first definition of a label counts, but every definition has a range.
+        let doc = "[x]: /a\n[X]: /b\n> [y]: /c\n\n[x]: /d 'e'\n";
+        let mut iter = Parser::new(doc).into_offset_iter();
+        iter.by_ref().for_each(drop);
+        let defs = iter.reference_definitions();
+        let all: Vec<_> = defs
+            .iter_all()
+            .map(|(label, def)| (label, &doc[def.span.clone()], def.dest.as_ref()))
+            .collect();
+        assert_eq!(
+            all,
+            [
+                ("x", "[x]: /a", "/a"),
+                ("X", "[X]: /b", "/b"),
+                ("y", "[y]: /c", "/c"),
+                ("x", "[x]: /d 'e'", "/d"),
+            ]
+        );
+        assert_eq!(defs.get("x").unwrap().dest.as_ref(), "/a");
+        assert_eq!(defs.iter().count(), 2);
     }
 
     #[test]

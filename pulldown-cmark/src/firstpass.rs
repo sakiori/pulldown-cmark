@@ -475,7 +475,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             // A list ends before the definitions that follow it, as it ends before a
             // paragraph. Once it is closed, this is a no-op for the definitions after the first.
             self.finish_list(start_ix);
-            self.allocs.refdefs.0.entry(label).or_insert(link_def);
+            self.allocs.refdefs.insert(label, link_def);
             let container_start = start_ix + line_start.bytes_scanned();
             let mut ix = container_start + bytecount;
             // Refdefs act as if they were contained within a paragraph, for purposes of lazy
