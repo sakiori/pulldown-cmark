@@ -2815,6 +2815,30 @@ mod test {
     }
 
     #[test]
+    fn list_offsets_end_before_link_reference_definitions() {
+        // Every definition after the list used to be inside its range, except the last.
+        for (doc, list) in [
+            ("- a\n- b\n\n[x]: /u\n[y]: /v\n[z]: /w\n", "- a\n- b\n\n"),
+            ("- a\n- b\n\n[x]: /u\n[y]: /v\nc\n", "- a\n- b\n\n"),
+            ("> - a\n> - b\n>\n> [x]: /u\n> [y]: /v\n", "- a\n> - b\n>\n"),
+        ] {
+            let mut iter = Parser::new(doc).into_offset_iter();
+            let ranges: Vec<_> = iter
+                .by_ref()
+                .filter_map(|(event, range)| match event {
+                    Event::Start(Tag::List(_) | Tag::Item) => Some(range),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(&doc[ranges[0].clone()], list, "{doc:?}");
+            assert_eq!(ranges[0].end, ranges.last().unwrap().end, "{doc:?}");
+            for (_, def) in iter.reference_definitions().iter() {
+                assert!(ranges[0].end <= def.span.start, "{doc:?}");
+            }
+        }
+    }
+
+    #[test]
     fn reference_link_offsets() {
         let range =
             Parser::new("# H1\n[testing][Some reference]\n\n[Some reference]: https://github.com")

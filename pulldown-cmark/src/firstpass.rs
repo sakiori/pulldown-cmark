@@ -472,6 +472,9 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         while let Some((bytecount, label, link_def)) =
             self.parse_refdef_total(start_ix + line_start.bytes_scanned())
         {
+            // A list ends before the definitions that follow it, as it ends before a
+            // paragraph. Once it is closed, this is a no-op for the definitions after the first.
+            self.finish_list(start_ix);
             self.allocs.refdefs.0.entry(label).or_insert(link_def);
             let container_start = start_ix + line_start.bytes_scanned();
             let mut ix = container_start + bytecount;
@@ -493,14 +496,12 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             if let Some(nl) = scan_blank_line(&bytes[ix..]) {
                 ix += nl;
             } else {
-                self.finish_list(start_ix);
                 return ix;
             }
             if let Some(lazy_line_start) = self.scan_next_line_or_lazy_continuation(&bytes[ix..]) {
                 line_start = lazy_line_start;
                 start_ix = ix;
             } else {
-                self.finish_list(start_ix);
                 return ix;
             }
         }
