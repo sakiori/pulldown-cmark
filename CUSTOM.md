@@ -123,6 +123,8 @@ no runner; a Maintainer runs its pipeline here.
   lists every definition in source order, repeated ones included.
 - Source ranges of link destinations and titles: `OffsetIter::link_spans` for
   links and images, `RefDefs::link_spans` for definitions.
+- A footnote reference stays one before brackets whose label no definition
+  answers, as GitHub reads `[^1][l](u)`.
 - A delimiter row that starts with a list item marker, a `-` and a space or
   tab, is a list item, as GitHub reads it. This departs on purpose from
   upstream's table reading, which follows Pandoc there, and changes upstream's
