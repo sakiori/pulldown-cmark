@@ -309,9 +309,8 @@ fn www_needs_a_boundary_and_a_domain() {
 
 #[test]
 fn domain_rules() {
-    // Each reading is GitHub's for a document, by its Markdown API in `markdown` mode,
-    // which renders as a README does; `gfm` mode reads a block's last byte differently.
-    // A domain is read up to the first
+    // Each reading is cmark-gfm's, by GitHub's Markdown API in `gfm` mode; its `markdown`
+    // mode also runs an autolinker of its own over the text. A domain is read up to the first
     // character that is not ASCII or not allowed in a host. `www.`'s period is its first.
     for (input, expected) in [
         // nothing else is needed after `www.`, even a period, but something is
@@ -326,8 +325,8 @@ fn domain_rules() {
         ("www.x? y", r#"<a href="http://www.x">www.x</a>? y"#),
         ("www.x. y", r#"<a href="http://www.x">www.x</a>. y"#),
         ("www.a.", r#"<a href="http://www.a">www.a</a>."#),
-        ("www.", r#"<a href="http://www">www</a>."#),
-        ("x www.", r#"x <a href="http://www">www</a>."#),
+        ("www.", "www."),
+        ("x www.", "x www."),
         ("www. x", r#"<a href="http://www">www</a>. x"#),
         ("www.. x", r#"<a href="http://www">www</a>.. x"#),
         ("*www.*", r#"<em><a href="http://www">www</a>.</em>"#),
@@ -342,17 +341,16 @@ fn domain_rules() {
         ),
         ("https://x_ y", "https://x_ y"),
         ("https://x_y.z w", "https://x_y.z w"),
-        // but a `_` that ends the block's content is not counted
+        // but the last byte of the block's content is not looked at
         ("www.x_", r#"<a href="http://www.x">www.x</a>_"#),
         ("www.ab_", r#"<a href="http://www.ab">www.ab</a>_"#),
         ("https://x_", r#"<a href="https://x">https://x</a>_"#),
         ("www.x_y", "www.x_y"),
-        ("www.a_b.c.", r#"<a href="http://www.a_b.c">www.a_b.c</a>."#),
-        (
-            "https://a_b.c.",
-            r#"<a href="https://a_b.c">https://a_b.c</a>."#,
-        ),
+        ("www.a_b.c.", "www.a_b.c."),
+        ("https://a_b.c.", "https://a_b.c."),
         ("www.x_.", "www.x_."),
+        // and no boundary but those of the spec makes a `www.` link
+        (",www.x.org y", ",www.x.org y"),
         (
             "www.a_b.c. d",
             r#"<a href="http://www.a_b.c">www.a_b.c</a>. d"#,
@@ -386,12 +384,9 @@ fn domain_rules() {
     // A block's content leaves out a heading's closing sequence and underline, and keeps
     // a form feed, which is no whitespace to an address either.
     for (input, expected) in [
-        ("www.\n===", r#"<h1><a href="http://www">www</a>.</h1>"#),
-        ("# www. #", r#"<h1><a href="http://www">www</a>.</h1>"#),
-        (
-            "www.a_b.c.\n---",
-            r#"<h2><a href="http://www.a_b.c">www.a_b.c</a>.</h2>"#,
-        ),
+        ("www.\n===", "<h1>www.</h1>"),
+        ("# www. #", "<h1>www.</h1>"),
+        ("www.a_b.c.\n---", "<h2>www.a_b.c.</h2>"),
         (
             "# www.x_ #",
             r#"<h1><a href="http://www.x">www.x</a>_</h1>"#,
@@ -421,10 +416,7 @@ fn domain_rules() {
     let cell = |html: &str| {
         format!("<table><thead><tr><th>h</th></tr></thead><tbody>\n<tr><td>{html}</td></tr>\n</tbody></table>\n")
     };
-    assert_html(
-        "| h |\n|---|\n| www. |\n",
-        &cell(r#"<a href="http://www">www</a>."#),
-    );
+    assert_html("| h |\n|---|\n| www. |\n", &cell("www."));
     assert_html(
         "| h |\n|---|\n| www.x |\n",
         &cell(r#"<a href="http://www.x">www.x</a>"#),

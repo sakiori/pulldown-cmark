@@ -1695,19 +1695,22 @@ pub(crate) fn scan_email_local_part(
 
 /// Whether the first pass can leave a marker before the domain that starts `text`,
 /// which runs past the end of the block. What decides is
-/// [`is_valid_autolink_domain`], later; the `_` it does not count can stand before a
-/// line ending, a space or a cell's `|`.
+/// [`is_valid_autolink_domain`], later; the block's last byte, which it does not look
+/// at, can be a `_` before a line ending, a space or a cell's `|`.
 fn may_be_autolink_domain(text: &str, url: bool) -> bool {
     starts_with_autolink_host(text, url) && has_valid_autolink_domain(text, url, true)
 }
 
 /// Whether `text`, from after a marker to the end of the block's content, has a domain
 /// an extended autolink accepts: for a URL a host character first, and no underscore in
-/// its last two segments. As GitHub reads a document, a `_` that ends the block's
-/// content is not counted.
+/// its last two segments. As in cmark-gfm, the block's last byte is not looked at, which
+/// also leaves `www.` at its end without a period.
 fn is_valid_autolink_domain(text: &str, url: bool) -> bool {
+    let Some(last) = text.chars().next_back() else {
+        return false;
+    };
     starts_with_autolink_host(text, url)
-        && has_valid_autolink_domain(text.strip_suffix('_').unwrap_or(text), url, false)
+        && has_valid_autolink_domain(&text[..text.len() - last.len_utf8()], url, false)
 }
 
 fn starts_with_autolink_host(text: &str, url: bool) -> bool {
