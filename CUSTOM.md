@@ -133,6 +133,8 @@ no runner; a Maintainer runs its pipeline here.
   wikilink reaches past its end.
 - A wikilink's pipe that falls inside an inline already parsed splits that
   inline, and the display text keeps exact ranges.
+- In a table cell, `\|` separates a wikilink's target from its display text,
+  and its backslash lies in neither.
 - GFM extended autolinks, behind `Options::ENABLE_AUTOLINKS`, with
   `OffsetIter::link_spans` giving the address as written.
 

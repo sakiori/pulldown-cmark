@@ -260,6 +260,20 @@ fn wikilinks_test_23() {
 
 #[test]
 fn wikilinks_test_24() {
+    let original = r##"| [[first\|second]] |
+|---|
+| [[third\|fourth]] |
+"##;
+    let expected = r##"<table><thead><tr><th><a href="first">second</a></th></tr></thead><tbody>
+<tr><td><a href="third">fourth</a></td></tr>
+</tbody></table>
+"##;
+
+    test_markdown_html(original, expected, false, false, false, false, true, false, false, false, false);
+}
+
+#[test]
+fn wikilinks_test_25() {
     let original = r##"[[first&#33;second]]
 "##;
     let expected = r##"<p><a href="first&amp;#33;second">first&amp;#33;second</a></p>

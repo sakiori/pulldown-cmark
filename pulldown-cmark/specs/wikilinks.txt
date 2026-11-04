@@ -211,6 +211,20 @@ URL.
 <p><a href="first%5C">second</a></p>
 ````````````````````````````````
 
+A table cell is the exception, because a table reads `\|` as `|` before it reads
+the cell's inlines. The escaped pipe of a cell is the wikilink's separator, as on
+Obsidian, where it is how a wikilink with display text is written in a table:
+
+```````````````````````````````` example_wikilinks
+| [[first\|second]] |
+|---|
+| [[third\|fourth]] |
+.
+<table><thead><tr><th><a href="first">second</a></th></tr></thead><tbody>
+<tr><td><a href="third">fourth</a></td></tr>
+</tbody></table>
+````````````````````````````````
+
 Also, because the content within is taken as-is, HTML entities cannot be used
 to get around this:
 

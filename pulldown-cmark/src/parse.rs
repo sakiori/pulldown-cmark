@@ -981,7 +981,7 @@ impl<'input> ParserInner<'input> {
         &mut self,
         block_text: &'input str,
         cur_ix: TreeIndex,
-        prev: Option<TreeIndex>,
+        mut prev: Option<TreeIndex>,
     ) -> Option<TreeIndex> {
         let next_ix = self.tree[cur_ix].next.unwrap();
         // this is a wikilink closing delim, try popping from
@@ -1009,6 +1009,13 @@ impl<'input> ParserInner<'input> {
                 end_ix - start_ix,
             ) {
                 Some((rest, wikitext)) => {
+                    // Tables are parsed as-if `\|` were changed to `|` in a discrete pass,
+                    // so a pipe in a cell is escaped and its backslash is not in the target.
+                    let wikitext = if self.tree.is_in_table() {
+                        wikitext.strip_suffix('\\').unwrap_or(wikitext)
+                    } else {
+                        wikitext
+                    };
                     // bail early if the wikiname would be empty
                     if wikitext.is_empty() {
                         return None;
@@ -1035,14 +1042,17 @@ impl<'input> ParserInner<'input> {
                             // only its text after the pipe is displayed then.
                             let item = &mut self.tree[body_node].item;
                             if item.start < rest && !matches!(item.body, ItemBody::Text { .. }) {
-                                item.body = ItemBody::Text {
-                                    backslash_escaped: false,
-                                };
                                 self.tree[body_node].child = None;
+                                let last = self.make_raw_text(body_node, rest);
+                                if prev == Some(body_node) {
+                                    prev = Some(last);
+                                }
                             }
                             // break node so passes can actually format
-                            // the display text
-                            self.tree[body_node].item.start = rest;
+                            // the display text; one that starts after the pipe, past
+                            // the backslash of an escape, already starts there
+                            let item = &mut self.tree[body_node].item;
+                            item.start = item.start.max(rest);
 
                             Some((true, body_node, wikitext))
                         } else {
@@ -1120,6 +1130,52 @@ impl<'input> ParserInner<'input> {
         }
 
         None
+    }
+
+    /// Makes the raw text of `node` from `start` on into text items. In a table they go
+    /// around the backslash of each `\|`, which it reads as `|` in a discrete pass.
+    /// Returns the last item.
+    fn make_raw_text(&mut self, node: TreeIndex, start: usize) -> TreeIndex {
+        let text = self.text;
+        let in_table = self.tree.is_in_table();
+        let end = self.tree[node].item.end;
+        let next = self.tree[node].next;
+        let (mut cur, mut piece_start) = (node, start);
+        loop {
+            let backslash = in_table
+                .then(|| text[piece_start..end].find("\\|"))
+                .flatten()
+                .map(|offset| piece_start + offset);
+            if backslash == Some(piece_start) {
+                piece_start += 1;
+                continue;
+            }
+            let piece_end = backslash.unwrap_or(end);
+            let piece = &text[piece_start..piece_end];
+            self.tree[cur].item.start = piece_start;
+            self.tree[cur].item.end = piece_end;
+            self.tree[cur].item.body = if piece.contains('\0') {
+                ItemBody::SynthesizeText(self.allocs.allocate_cow(CowStr::from_replace_nuls(piece)))
+            } else {
+                ItemBody::Text {
+                    backslash_escaped: false,
+                }
+            };
+            let Some(backslash) = backslash else {
+                return cur;
+            };
+            let rest = self.tree.create_node(Item {
+                start: backslash + 1,
+                end,
+                body: ItemBody::Text {
+                    backslash_escaped: false,
+                },
+            });
+            self.tree[cur].next = Some(rest);
+            self.tree[rest].next = next;
+            cur = rest;
+            piece_start = backslash + 1;
+        }
     }
 
     /// Resolves a `www.` or URL autolink marker left by the first pass. Like a
@@ -3858,6 +3914,17 @@ text
                 vec![(link("`a"), 0..9), (Event::Text("b`".into()), 5..7)],
             ),
             (
+                r"[[a|\*b]]",
+                vec![(link("a"), 0..9), (Event::Text("*b".into()), 5..7)],
+            ),
+            (
+                "[[`a|b\0c`]]",
+                vec![
+                    (link("`a"), 0..11),
+                    (Event::Text("b\u{FFFD}c`".into()), 5..9),
+                ],
+            ),
+            (
                 "[[a|<to:|>]]",
                 vec![
                     (link("a"), 0..12),
@@ -3873,6 +3940,78 @@ text
                 })
                 .collect();
             assert_eq!(events, expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn wikilink_escaped_pipe_in_a_table_cell() {
+        // A table reads `\|` as `|` before the inlines, so it is the separator, and its
+        // backslash lies in neither the target nor the display text. `\\|` reads as
+        // `\|`, whose backslash is the target's, as outside a table.
+        for (cell, dest, target, display, display_range) in [
+            (r"[[page\|alias]]", "page", 2..6, "alias", 8..13),
+            (r"![[page\|alias]]", "page", 3..7, "alias", 9..14),
+            (r"[[page\|]]", "page", 2..6, "", 8..8),
+            (r"[[page\\|alias]]", r"page\", 2..7, "alias", 9..14),
+            (r"[[a\|b\|c]]", "a", 2..3, "b", 5..6),
+            (r"[[https://a.b\|c]]", "https://a.b", 2..13, "c", 15..16),
+            (r"[[a\|\|b]]", "a", 2..3, "|b", 6..8),
+            (r"[[<to:a\|b\|c>]]", "<to:a", 2..7, "b", 9..10),
+            (r"[[<a href=\|b\|c>]]", "<a href=", 2..10, "b", 12..13),
+            ("[[`a\\|b\\|c`]]", "`a", 2..4, "b", 6..7),
+        ] {
+            for (input, at) in [
+                (format!("| {cell} |\n|---|\n"), 2),
+                (format!("| h |\n|---|\n| {cell} |\n"), 14),
+            ] {
+                let opts =
+                    Options::ENABLE_TABLES | Options::ENABLE_WIKILINKS | Options::ENABLE_AUTOLINKS;
+                let mut events = Parser::new_ext(&input, opts).into_offset_iter();
+                let (dest_url, range, dest_span) = events
+                    .by_ref()
+                    .find_map(|(event, range)| match event {
+                        Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
+                            Some((dest_url, range))
+                        }
+                        _ => None,
+                    })
+                    .map(|(dest_url, range)| {
+                        let span = events.link_spans().unwrap().dest_span.clone();
+                        (dest_url, range, span)
+                    })
+                    .unwrap();
+                assert_eq!(dest_url.as_ref(), dest, "{input:?}");
+                assert_eq!(range, at..at + cell.len(), "{input:?}");
+                assert_eq!(dest_span, at + target.start..at + target.end, "{input:?}");
+                let (text, text_range) = events.next().unwrap();
+                assert_eq!(text, Event::Text(display.into()), "{input:?}");
+                assert_eq!(
+                    text_range,
+                    at + display_range.start..at + display_range.end,
+                    "{input:?}"
+                );
+            }
+        }
+
+        // The rest of a split inline reads its own `\|` the same way.
+        for (cell, display) in [
+            (r"[[<to:a\|b\|c>]]", ["b", "|c>"]),
+            (r"[[<a href=\|b\|c>]]", ["b", "|c>"]),
+            (r"[[`a\|b\|c`]]", ["b", "|c`"]),
+        ] {
+            let input = format!("| {cell} |\n|---|\n");
+            let opts = Options::ENABLE_TABLES | Options::ENABLE_WIKILINKS;
+            let texts: Vec<_> = Parser::new_ext(&input, opts)
+                .into_offset_iter()
+                .filter_map(|(event, range)| match event {
+                    Event::Text(text) => Some((text.into_string(), range)),
+                    _ => None,
+                })
+                .collect();
+            let (first, second) = (&texts[0], &texts[1]);
+            assert_eq!([first.0.as_str(), second.0.as_str()], display, "{input:?}");
+            assert_eq!(first.1.end + 1, second.1.start, "{input:?}");
+            assert_eq!(input[second.1.clone()], *second.0, "{input:?}");
         }
     }
 
