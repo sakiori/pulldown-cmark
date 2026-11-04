@@ -128,6 +128,9 @@ no runner; a Maintainer runs its pipeline here.
   links and images, `RefDefs::link_spans` for definitions.
 - A footnote reference stays one before brackets whose label no definition
   answers, as GitHub reads `[^1][l](u)`.
+- A footnote label after brackets makes no shortcut reference of them, as GitHub
+  reads `[r][^1]`. This changes upstream's examples of it in
+  `pulldown-cmark/specs/footnotes.txt` and `regression.txt`.
 - A delimiter row that starts with a list item marker, a `-` and a space or
   tab, is a list item, as GitHub reads it. This departs on purpose from
   upstream's table reading, which follows Pandoc there, and changes upstream's

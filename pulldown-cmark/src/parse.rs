@@ -814,6 +814,13 @@ impl<'input> ParserInner<'input> {
                                 }
                                 other => other,
                             };
+                            // A footnote label after brackets makes no shortcut of them.
+                            if matches!(scan_result, RefScan::UnexpectedFootnote)
+                                && self.options.has_gfm_footnotes()
+                                && !self.closes_defined_footnote(tos.node, cur_ix)
+                            {
+                                continue;
+                            }
                             // A collapsed reference (`[label][]`) extends through the
                             // trailing `[]`, unlike a shortcut (`[label]`). Remember the
                             // end of that `[]` so the emitted span (and the span handed
@@ -4277,6 +4284,20 @@ text
         assert_eq!(refs("[^1][r]\n\n[r]: /v\n\n[^1]: n\n"), [pair("/v", 0..7)]);
         assert_eq!(refs("[^1](u)\n\n[^1]: n\n"), [pair("u", 0..7)]);
         assert_eq!(refs("[^x][l](u)\n"), [pair("u", 4..10)]);
+        // A footnote label after brackets makes no shortcut of them.
+        assert_eq!(
+            refs("[r][^1] x\n\n[r]: /v\n\n[^1]: n\n"),
+            [pair("^1", 3..7)]
+        );
+        assert_eq!(
+            refs("![r][^1] x\n\n[r]: /i.png\n\n[^1]: n\n"),
+            [pair("^1", 4..8)]
+        );
+        assert_eq!(refs("[r][^9] x\n\n[r]: /v\n"), []);
+        assert_eq!(
+            refs("[^1][^2]\n\n[^1]: n\n\n[^2]: m\n"),
+            [pair("^1", 0..4), pair("^2", 4..8)]
+        );
     }
 
     #[test]
