@@ -471,6 +471,23 @@ impl<'input> ParserInner<'input> {
 
         let block_end = self.tree[self.tree.peek_up().unwrap()].item.end;
         let block_text = &self.text[..block_end];
+        // A heading's range also holds its closing sequence or underline; its inlines don't.
+        // Only a form feed or vertical tab after them is content, as in cmark-gfm.
+        let content_end = if self.options.contains(Options::ENABLE_AUTOLINKS) {
+            let mut last = cur;
+            while let Some(next) = last.and_then(|ix| self.tree[ix].next) {
+                last = Some(next);
+            }
+            let inlines_end = last.map_or(block_end, |ix| self.tree[ix].item.end);
+            self.text[inlines_end..block_end]
+                .split(['\n', '\r'])
+                .next()
+                .and_then(|line| line.rfind(['\x0b', '\x0c']))
+                .map_or(inlines_end, |offset| inlines_end + offset + 1)
+        } else {
+            block_end
+        };
+        let block_content = self.text[..content_end].trim_end_matches([' ', '\t', '\n', '\r']);
 
         while let Some(mut cur_ix) = cur {
             match self.tree[cur_ix].item.body {
@@ -965,7 +982,7 @@ impl<'input> ParserInner<'input> {
                     }
                 }
                 ItemBody::MaybeAutolink => {
-                    email_autolinks |= self.handle_extended_autolink(block_text, cur_ix);
+                    email_autolinks |= self.handle_extended_autolink(block_content, cur_ix);
                 }
                 _ => {}
             }
@@ -1192,17 +1209,17 @@ impl<'input> ParserInner<'input> {
     /// marker. As in cmark-gfm, nothing is autolinked inside the brackets of a
     /// potential link or image. Email markers are left for
     /// [`Self::handle_email_autolinks`], and `true` returned for them.
-    fn handle_extended_autolink(&mut self, block_text: &'input str, cur_ix: TreeIndex) -> bool {
+    fn handle_extended_autolink(&mut self, block_content: &'input str, cur_ix: TreeIndex) -> bool {
         let start = self.tree[cur_ix].item.start;
         let marker_end = self.tree[cur_ix].item.end;
         let autolink = if self.text.as_bytes()[marker_end - 1] == b'@' {
             return true;
-        } else if !self.link_stack.inner.is_empty() || marker_end > block_text.len() {
+        } else if !self.link_stack.inner.is_empty() || marker_end > block_content.len() {
             // past the end of the block are only items of a link or image that
             // was formed around an earlier one's opener
             None
         } else {
-            scan_extended_autolink(block_text, start, marker_end)
+            scan_extended_autolink(block_content, start, marker_end)
         };
         self.make_extended_autolink(cur_ix, autolink);
         false

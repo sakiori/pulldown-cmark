@@ -1579,14 +1579,14 @@ pub(crate) fn scan_extended_autolink_marker(
             return Some((start, ix + 1));
         }
     };
-    is_valid_autolink_domain(&text[end..], bytes[ix] == b':').then_some((start, end))
+    may_be_autolink_domain(&text[end..], bytes[ix] == b':').then_some((start, end))
 }
 
 /// Scans the GFM extended autolink whose marker (see
 /// [`scan_extended_autolink_marker`]) spans `start..marker_end`, up to the end of
-/// `text`. Returns the end of the link, its destination and type: `Email` for a
-/// bare email address (without `mailto:`, as for `<john@example.org>`), otherwise
-/// `Autolink`.
+/// `text`, the block's content without its trailing whitespace. Returns the end of
+/// the link, its destination and type: `Email` for a bare email address (without
+/// `mailto:`, as for `<john@example.org>`), otherwise `Autolink`.
 pub(crate) fn scan_extended_autolink(
     text: &str,
     start: usize,
@@ -1600,9 +1600,10 @@ pub(crate) fn scan_extended_autolink(
     if !is_valid_autolink_domain(&text[marker_end..], !www) {
         return None;
     }
+    // A form feed or vertical tab does not end an address, as in cmark-gfm.
     let end = marker_end
         + scan_while(&bytes[marker_end..], |c| {
-            !is_ascii_whitespace(c) && c != b'<'
+            !matches!(c, b' ' | b'\t' | b'\n' | b'\r' | b'<')
         });
     let end = start + autolink_delim(&bytes[start..end]);
     let link = &text[start..end];
@@ -1684,33 +1685,66 @@ pub(crate) fn scan_email_local_part(
     (start, mailto, xmpp)
 }
 
-/// Whether `text` starts with a domain an extended autolink accepts: no
-/// underscore in its last two segments, and for a URL a host character first,
-/// for `www.` at least one period. Past ten periods it is accepted regardless, as
-/// in cmark-gfm; stopping there also bounds the rescans of one long domain by its
-/// many `www.` markers.
+/// Whether the first pass can leave a marker before the domain that starts `text`,
+/// which runs past the end of the block. What decides is
+/// [`is_valid_autolink_domain`], later; the `_` it does not count can stand before a
+/// line ending, a space or a cell's `|`.
+fn may_be_autolink_domain(text: &str, url: bool) -> bool {
+    starts_with_autolink_host(text, url) && has_valid_autolink_domain(text, url, true)
+}
+
+/// Whether `text`, from after a marker to the end of the block's content, has a domain
+/// an extended autolink accepts: for a URL a host character first, and no underscore in
+/// its last two segments. As GitHub reads a document, a `_` that ends the block's
+/// content is not counted.
 fn is_valid_autolink_domain(text: &str, url: bool) -> bool {
-    if url && !text.chars().next().is_some_and(is_autolink_host_char) {
-        return false;
-    }
-    let (mut periods, mut underscores, mut last_underscores) = (0, 0, 0);
+    starts_with_autolink_host(text, url)
+        && has_valid_autolink_domain(text.strip_suffix('_').unwrap_or(text), url, false)
+}
+
+fn starts_with_autolink_host(text: &str, url: bool) -> bool {
+    !url || text.chars().next().is_some_and(is_autolink_host_char)
+}
+
+/// Reads a domain as cmark-gfm does, up to the first character that is neither ASCII
+/// nor allowed in a host. Past ten periods, the one of `www.` included, it is accepted
+/// regardless, which also bounds the rescans of one long domain by its many `www.`
+/// markers. With `spare_last_underscore`, a `_` that may end the block is not counted.
+fn has_valid_autolink_domain(text: &str, url: bool, spare_last_underscore: bool) -> bool {
+    let (mut periods, mut underscores, mut last_underscores) = (usize::from(!url), 0, 0);
     let mut chars = text.chars();
-    while let Some(c) = chars.next() {
+    while let Some(mut c) = chars.next() {
+        // A backslash passes over the next character, which is still read.
+        if c == '\\' {
+            match chars.next() {
+                Some(next) => c = next,
+                None => break,
+            }
+        }
         match c {
-            '_' => underscores += 1,
+            '_' => {
+                let may_end_block = spare_last_underscore
+                    && chars
+                        .as_str()
+                        .as_bytes()
+                        .first()
+                        .map_or(true, |&next| is_ascii_whitespace(next) || next == b'|');
+                if !may_end_block {
+                    underscores += 1;
+                }
+            }
             '.' if periods == 10 => return true,
             '.' => {
                 last_underscores = underscores;
                 underscores = 0;
                 periods += 1;
             }
-            '\\' if !chars.as_str().is_empty() => {}
             '-' => {}
-            c if is_autolink_host_char(c) => {}
+            c if c.is_ascii() && is_autolink_host_char(c) => {}
             _ => break,
         }
     }
-    underscores == 0 && last_underscores == 0 && (url || periods > 0)
+    underscores == 0 && last_underscores == 0
 }
 
 fn is_autolink_host_char(c: char) -> bool {

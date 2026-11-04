@@ -203,11 +203,12 @@ fn emphasis_around_an_address() {
          <del><a href=\"http://www.g.org\">www.g.org</a></del></p>\n",
     );
     // As on GitHub, a closing `_` right after the host is an underscore in its
-    // last segment, which makes the domain invalid.
+    // last segment, which makes the domain invalid unless it ends the block.
     assert_html(
         "_www.b.org_ _https://a.org_",
-        "<p><em>www.b.org</em> <em>https://a.org</em></p>\n",
+        "<p><em>www.b.org</em> <em><a href=\"https://a.org\">https://a.org</a></em></p>\n",
     );
+    assert_html("_https://a.org_ x", "<p><em>https://a.org</em> x</p>\n");
 }
 
 #[test]
@@ -295,14 +296,142 @@ fn www_needs_a_boundary_and_a_domain() {
     assert_html(
         "x.www.a.org (www.b.org) *www.c.org* xwww.d.org WWW.e.org www.f www.g_h.i www.j.k_l www.m_n.o.p",
         "<p>x.www.a.org (<a href=\"http://www.b.org\">www.b.org</a>) \
-         <em><a href=\"http://www.c.org\">www.c.org</a></em> xwww.d.org WWW.e.org www.f \
-         www.g_h.i www.j.k_l <a href=\"http://www.m_n.o.p\">www.m_n.o.p</a></p>\n",
+         <em><a href=\"http://www.c.org\">www.c.org</a></em> xwww.d.org WWW.e.org \
+         <a href=\"http://www.f\">www.f</a> www.g_h.i www.j.k_l <a href=\"http://www.m_n.o.p\">www.m_n.o.p</a></p>\n",
     );
     assert_html(
         "> quote\n>www.a.org\n\n- [ ] www.b.org\n\n# www.c.org",
         "<blockquote>\n<p>quote\n<a href=\"http://www.a.org\">www.a.org</a></p>\n</blockquote>\n\
          <ul>\n<li><input disabled=\"\" type=\"checkbox\"/>\n<a href=\"http://www.b.org\">www.b.org</a></li>\n</ul>\n\
          <h1><a href=\"http://www.c.org\">www.c.org</a></h1>\n",
+    );
+}
+
+#[test]
+fn domain_rules() {
+    // Each reading is GitHub's for a document, by its Markdown API in `markdown` mode,
+    // which renders as a README does; `gfm` mode reads a block's last byte differently.
+    // A domain is read up to the first
+    // character that is not ASCII or not allowed in a host. `www.`'s period is its first.
+    for (input, expected) in [
+        // nothing else is needed after `www.`, even a period, but something is
+        ("www.x", r#"<a href="http://www.x">www.x</a>"#),
+        ("a www.x b", r#"a <a href="http://www.x">www.x</a> b"#),
+        ("(www.x) y", r#"(<a href="http://www.x">www.x</a>) y"#),
+        ("www.x-y z", r#"<a href="http://www.x-y">www.x-y</a> z"#),
+        ("www.-x y", r#"<a href="http://www.-x">www.-x</a> y"#),
+        ("www.x/ y", r#"<a href="http://www.x/">www.x/</a> y"#),
+        (r"www.x\y z", r#"<a href="http://www.x%5Cy">www.x\y</a> z"#),
+        (r"www.\x y", r#"<a href="http://www.%5Cx">www.\x</a> y"#),
+        ("www.x? y", r#"<a href="http://www.x">www.x</a>? y"#),
+        ("www.x. y", r#"<a href="http://www.x">www.x</a>. y"#),
+        ("www.a.", r#"<a href="http://www.a">www.a</a>."#),
+        ("www.", r#"<a href="http://www">www</a>."#),
+        ("x www.", r#"x <a href="http://www">www</a>."#),
+        ("www. x", r#"<a href="http://www">www</a>. x"#),
+        ("www.. x", r#"<a href="http://www">www</a>.. x"#),
+        ("*www.*", r#"<em><a href="http://www">www</a>.</em>"#),
+        // no underscore in the last two segments
+        ("www.x_y z", "www.x_y z"),
+        ("www.x_ y", "www.x_ y"),
+        ("www._x y", "www._x y"),
+        ("www.x_y.z w", "www.x_y.z w"),
+        (
+            "www.a_b.c.d e",
+            r#"<a href="http://www.a_b.c.d">www.a_b.c.d</a> e"#,
+        ),
+        ("https://x_ y", "https://x_ y"),
+        ("https://x_y.z w", "https://x_y.z w"),
+        // but a `_` that ends the block's content is not counted
+        ("www.x_", r#"<a href="http://www.x">www.x</a>_"#),
+        ("www.ab_", r#"<a href="http://www.ab">www.ab</a>_"#),
+        ("https://x_", r#"<a href="https://x">https://x</a>_"#),
+        ("www.x_y", "www.x_y"),
+        ("www.a_b.c.", r#"<a href="http://www.a_b.c">www.a_b.c</a>."#),
+        (
+            "https://a_b.c.",
+            r#"<a href="https://a_b.c">https://a_b.c</a>."#,
+        ),
+        ("www.x_.", "www.x_."),
+        (
+            "www.a_b.c. d",
+            r#"<a href="http://www.a_b.c">www.a_b.c</a>. d"#,
+        ),
+        ("www.x_|b", "www.x_|b"),
+        (
+            "www.x_ a@b.cd",
+            r#"www.x_ <a href="mailto:a@b.cd">a@b.cd</a>"#,
+        ),
+        (
+            "www.a_b@c.de",
+            r#"<a href="mailto:www.a_b@c.de">www.a_b@c.de</a>"#,
+        ),
+        // nor anything from the first character that is not ASCII
+        ("www.é y", r#"<a href="http://www.%C3%A9">www.é</a> y"#),
+        (
+            "www.é_x y",
+            r#"<a href="http://www.%C3%A9_x">www.é_x</a> y"#,
+        ),
+        ("www.x_é y", "www.x_é y"),
+        // nor anything after the eleventh period
+        ("www.1.2.3.4.5.6.7.8.9.a_b c", "www.1.2.3.4.5.6.7.8.9.a_b c"),
+        (
+            "www.1.2.3.4.5.6.7.8.9.10.a_b c",
+            r#"<a href="http://www.1.2.3.4.5.6.7.8.9.10.a_b">www.1.2.3.4.5.6.7.8.9.10.a_b</a> c"#,
+        ),
+    ] {
+        assert_html(input, &format!("<p>{expected}</p>\n"));
+    }
+    assert_html("www.\nb", "<p><a href=\"http://www\">www</a>.\nb</p>\n");
+    // A block's content leaves out a heading's closing sequence and underline, and keeps
+    // a form feed, which is no whitespace to an address either.
+    for (input, expected) in [
+        ("www.\n===", r#"<h1><a href="http://www">www</a>.</h1>"#),
+        ("# www. #", r#"<h1><a href="http://www">www</a>.</h1>"#),
+        (
+            "www.a_b.c.\n---",
+            r#"<h2><a href="http://www.a_b.c">www.a_b.c</a>.</h2>"#,
+        ),
+        (
+            "# www.x_ #",
+            r#"<h1><a href="http://www.x">www.x</a>_</h1>"#,
+        ),
+        ("# www.x_", r#"<h1><a href="http://www.x">www.x</a>_</h1>"#),
+        (
+            "www.x_\n===",
+            r#"<h1><a href="http://www.x">www.x</a>_</h1>"#,
+        ),
+        (
+            "www.x_\n---",
+            r#"<h2><a href="http://www.x">www.x</a>_</h2>"#,
+        ),
+        // a backslash passes over the next byte, and a second one ends the domain
+        (
+            r"www.a\\_b c",
+            r#"<p><a href="http://www.a%5C%5C_b">www.a\\_b</a> c</p>"#,
+        ),
+        ("www.y_\x0c", "<p>www.y_</p>"),
+        (
+            "www.a\x0cb c",
+            "<p><a href=\"http://www.a%0Cb\">www.a\x0cb</a> c</p>",
+        ),
+    ] {
+        assert_html(input, &format!("{expected}\n"));
+    }
+    let cell = |html: &str| {
+        format!("<table><thead><tr><th>h</th></tr></thead><tbody>\n<tr><td>{html}</td></tr>\n</tbody></table>\n")
+    };
+    assert_html(
+        "| h |\n|---|\n| www. |\n",
+        &cell(r#"<a href="http://www">www</a>."#),
+    );
+    assert_html(
+        "| h |\n|---|\n| www.x |\n",
+        &cell(r#"<a href="http://www.x">www.x</a>"#),
+    );
+    assert_html(
+        "| h |\n|---|\n| www.x_ |\n",
+        &cell(r#"<a href="http://www.x">www.x</a>_"#),
     );
 }
 
