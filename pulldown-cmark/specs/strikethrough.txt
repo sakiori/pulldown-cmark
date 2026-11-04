@@ -38,7 +38,7 @@ flankingness on two tildes:
 ```````````````````````````````` example_strikethrough
 Here I strike out an exclamation point~~!~~.
 .
-<p>Here I strike out an exclamation point<del>!</del>.</p>
+<p>Here I strike out an exclamation point~~!~~.</p>
 ````````````````````````````````
 
 # One tilde

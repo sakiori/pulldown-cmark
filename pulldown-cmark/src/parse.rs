@@ -4280,6 +4280,33 @@ text
     }
 
     #[test]
+    fn double_tildes_flank_as_on_github() {
+        // Each reading is GitHub's. A run beside punctuation needs whitespace or
+        // punctuation on its other side, as for `*`; beside a word it can be intraword.
+        for (input, struck) in [
+            ("~~a~~b", Some("a")),
+            ("a~~b~~c", Some("b")),
+            ("~~(a)~~ b", Some("(a)")),
+            ("~~a,~~b", None),
+            ("a~~,b~~", None),
+            ("x~~(y)~~z", None),
+            ("~~(a)~~b", None),
+            ("~~a ~~", None),
+            ("~~ a~~", None),
+        ] {
+            let events: Vec<_> = Parser::new_ext(input, Options::ENABLE_STRIKETHROUGH).collect();
+            let start = events
+                .iter()
+                .position(|event| *event == Event::Start(Tag::Strikethrough));
+            let text = start.map(|start| match &events[start + 1] {
+                Event::Text(text) => text.as_ref(),
+                other => panic!("{other:?}"),
+            });
+            assert_eq!(text, struck, "{input:?}");
+        }
+    }
+
+    #[test]
     fn issue_1154() {
         // If a `_` that can only close finds no opener, a `_` of the same length
         // that can also open won't find one either, so its bound can go up too.

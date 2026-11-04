@@ -2667,7 +2667,11 @@ fn delim_run_can_open(
     if delim == b'^' {
         return true;
     }
-    if delim == b'~' && run_len > 1 {
+    // `~~` flanks as `*`, as in GFM, unless a dialect that reads it otherwise is on.
+    if delim == b'~'
+        && run_len > 1
+        && options.intersects(Options::ENABLE_SUBSCRIPT | Options::ENABLE_CJK_FRIENDLY_EMPHASIS)
+    {
         return true;
     }
     if delim == b'=' && run_len == 2 {
@@ -2736,7 +2740,10 @@ fn delim_run_can_close(
     if delim == b'^' && !is_punctuation(prev_char) {
         return true;
     }
-    if delim == b'~' && (run_len > 1 || options.contains(Options::ENABLE_SUBSCRIPT)) {
+    if delim == b'~'
+        && (options.contains(Options::ENABLE_SUBSCRIPT)
+            || (run_len > 1 && options.contains(Options::ENABLE_CJK_FRIENDLY_EMPHASIS)))
+    {
         return true;
     }
 

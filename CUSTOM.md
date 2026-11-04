@@ -118,6 +118,9 @@ no runner; a Maintainer runs its pipeline here.
 - A list's range ends before the link reference definitions that follow it.
 - A list's and a list item's range starts at the marker, not at the indentation
   before it.
+- `~~` flanks as `*`, as GitHub reads it, unless `Options::ENABLE_SUBSCRIPT` or
+  `Options::ENABLE_CJK_FRIENDLY_EMPHASIS` is on. This departs from upstream, and
+  changes its example in `pulldown-cmark/specs/strikethrough.txt`.
 - A task list marker lies inside the range of its loose item's paragraph.
 - A repeated link reference definition keeps its range; `RefDefs::iter_all`
   lists every definition in source order, repeated ones included.
