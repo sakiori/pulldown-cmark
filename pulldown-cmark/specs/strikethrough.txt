@@ -102,18 +102,18 @@ Here I fail to match up ~tildes~~.
 <p>Here I fail to match up ~tildes~~.</p>
 ````````````````````````````````
 
-Double tildes are allowed to contain single tildes, and the other way around:
+A run of the other length that can only open leaves both literal, as GitHub reads them:
 
 ```````````````````````````````` example_strikethrough
 ~~This ~is stricken.~~
 .
-<p><del>This ~is stricken.</del></p>
+<p>~~This ~is stricken.~~</p>
 ````````````````````````````````
 
 ```````````````````````````````` example_strikethrough
 ~This ~~is stricken.~
 .
-<p><del>This ~~is stricken.</del></p>
+<p>~This ~~is stricken.~</p>
 ````````````````````````````````
 
 The first one wins.

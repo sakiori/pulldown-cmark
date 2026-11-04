@@ -1504,10 +1504,16 @@ impl<'input> ParserInner<'input> {
                     let c = self.text.as_bytes()[self.tree[cur_ix].item.start];
                     let both = can_open && can_close;
                     if can_close {
-                        'outer: while let Some(el) =
+                        // Subscripts read tilde runs by their own rule.
+                        let gfm_tildes =
+                            c == b'~' && !self.options.contains(Options::ENABLE_SUBSCRIPT);
+                        'outer: while let Some(el) = if gfm_tildes {
+                            self.inline_stack
+                                .find_tilde_match(&mut self.tree, run_length, both)
+                        } else {
                             self.inline_stack
                                 .find_match(&mut self.tree, c, run_length, both)
-                        {
+                        } {
                             let match_count = min(count, el.count);
                             // start, end are tree node indices
                             let mut end = cur_ix - 1;
@@ -2338,6 +2344,48 @@ impl InlineStack {
             self.set_lowerbound(c, run_length, both, self.stack.len());
             None
         }
+    }
+
+    /// As in cmark-gfm, a tilde run pairs with the nearest run the rule of three allows, and
+    /// when that one's length differs neither takes effect, though both can still pair later.
+    fn find_tilde_match(
+        &mut self,
+        tree: &mut Tree<Item>,
+        run_length: usize,
+        both: bool,
+    ) -> Option<InlineEl> {
+        let lowerbound = min(
+            self.stack.len(),
+            self.get_lowerbound(b'~', run_length, both),
+        );
+        let mut seen = false;
+        let found = self.stack[lowerbound..].iter().rposition(|el| {
+            seen |= el.c == b'~';
+            el.c == b'~'
+                && (!both && !el.both
+                    || (run_length + el.run_length) % 3 != 0
+                    || run_length % 3 == 0)
+        });
+        let Some(found) = found else {
+            if !seen {
+                self.set_lowerbound(b'~', run_length, both, self.stack.len());
+            }
+            return None;
+        };
+        let matching_ix = lowerbound + found;
+        let matching_el = self.stack[matching_ix].clone();
+        if matching_el.run_length != run_length {
+            return None;
+        }
+        for el in &self.stack[(matching_ix + 1)..] {
+            for i in 0..el.count {
+                tree[el.start + i].item.body = ItemBody::Text {
+                    backslash_escaped: false,
+                };
+            }
+        }
+        self.truncate(matching_ix);
+        Some(matching_el)
     }
 
     fn trim_lower_bound(&mut self, ix: usize) {

@@ -137,7 +137,7 @@ fn strikethrough_test_13() {
 fn strikethrough_test_14() {
     let original = r##"~~This ~is stricken.~~
 "##;
-    let expected = r##"<p><del>This ~is stricken.</del></p>
+    let expected = r##"<p>~~This ~is stricken.~~</p>
 "##;
 
     test_markdown_html(original, expected, false, false, false, false, false, false, false, false, true);
@@ -147,7 +147,7 @@ fn strikethrough_test_14() {
 fn strikethrough_test_15() {
     let original = r##"~This ~~is stricken.~
 "##;
-    let expected = r##"<p><del>This ~~is stricken.</del></p>
+    let expected = r##"<p>~This ~~is stricken.~</p>
 "##;
 
     test_markdown_html(original, expected, false, false, false, false, false, false, false, false, true);
