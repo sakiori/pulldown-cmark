@@ -58,8 +58,7 @@ A downstream change carries the tests that state its behavior: unit tests in
 the module it changes, integration tests under `pulldown-cmark/tests/`, or
 examples in `pulldown-cmark/specs/`, from which `cargo test --features
 gen-tests` regenerates `pulldown-cmark/tests/suite/`. Verify a change against
-the current `main` before queuing it, and update
-[Downstream changes](#downstream-changes) when it adds or removes one.
+the current `main` before queuing it.
 
 ## Upstream updates
 
@@ -82,7 +81,7 @@ change guarantees; the fork's tests and upstream's spec tests decide, and the
 merge request's pipeline runs both. A conflict in `pulldown-cmark/tests/suite/`
 is resolved by regenerating the files from the resolved specs. When upstream
 fixes a defect a downstream change fixes, the update takes upstream's fix and
-drops the downstream code, the tests upstream's now cover, and its line below.
+drops the downstream code and the tests upstream's now cover.
 
 The checks mirror upstream's `.github/workflows/rust.yml`. When an update
 changes that workflow, such as its feature variants, jobs or the MSRV in
@@ -112,43 +111,5 @@ Jobs run on the group's Linux runner (`sakiori-oss-linux`), which also runs the
 update's merge request pipelines with upstream's code, so it is unprivileged
 and holds no credentials. A merge request from a fork outside the group finds
 no runner; a Maintainer runs its pipeline here.
-
-## Downstream changes
-
-- A list's range ends before the link reference definitions that follow it.
-- A list's and a list item's range starts at the marker, not at the indentation
-  before it.
-- `~~` flanks as `*`, as GitHub reads it, unless `Options::ENABLE_SUBSCRIPT` or
-  `Options::ENABLE_CJK_FRIENDLY_EMPHASIS` is on. This departs from upstream, and
-  changes its example in `pulldown-cmark/specs/strikethrough.txt`.
-- A task list marker lies inside the range of its loose item's paragraph.
-- A repeated link reference definition keeps its range; `RefDefs::iter_all`
-  lists every definition in source order, repeated ones included.
-- Source ranges of link destinations and titles: `OffsetIter::link_spans` for
-  links and images, `RefDefs::link_spans` for definitions.
-- A footnote reference stays one before brackets whose label no definition
-  answers, as GitHub reads `[^1][l](u)`.
-- A footnote label after brackets makes no shortcut reference of them, as GitHub
-  reads `[r][^1]`. This changes upstream's examples of it in
-  `pulldown-cmark/specs/footnotes.txt` and `regression.txt`.
-- A delimiter row that starts with a list item marker, a `-` and a space or
-  tab, is a list item, as GitHub reads it. This departs on purpose from
-  upstream's table reading, which follows Pandoc there, and changes upstream's
-  example of it in `pulldown-cmark/specs/table.txt`.
-- In a table cell, the text of inline HTML leaves out the backslash of `\|`, as
-  GitHub reads it, while its range covers what is written.
-- A wikilink closes its own brackets, so a later `]` cannot pair with its
-  opener.
-- Forming a link or an image drops the wikilink openers inside its text, so no
-  wikilink reaches past its end.
-- A wikilink's pipe that falls inside an inline already parsed splits that
-  inline, and the display text keeps exact ranges.
-- In a table cell, `\|` separates a wikilink's target from its display text,
-  and its backslash lies in neither.
-- GFM extended autolinks, behind `Options::ENABLE_AUTOLINKS`, with
-  `OffsetIter::link_spans` giving the address as written.
-- In a table cell, an autolink's destination and text leave out the backslash of
-  `\|`, as GitHub reads them, while its range and `OffsetIter::link_spans` cover
-  what is written.
 
 The repository is MIT-licensed; keep upstream's `LICENSE` files unchanged.
