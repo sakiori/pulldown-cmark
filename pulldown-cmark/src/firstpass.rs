@@ -2659,7 +2659,7 @@ fn delim_run_can_open(
         )
         .can_open;
     }
-    // `*`, `~~`, and `^` can be intraword, `~` can only be interword if it's subscript, `_` cannot
+    // `*`, `~`, and `^` can be intraword, `_` cannot
     if delim == b'*' && !is_punctuation(next_char) {
         return true;
     }
@@ -2677,10 +2677,7 @@ fn delim_run_can_open(
     if delim == b'=' && run_len == 2 {
         return true;
     }
-    if delim == b'~'
-        && (run_len > 1 || options.contains(Options::ENABLE_SUBSCRIPT))
-        && !is_punctuation(next_char)
-    {
+    if delim == b'~' && !is_punctuation(next_char) {
         return true;
     }
 
@@ -2731,8 +2728,8 @@ fn delim_run_can_close(
         )
         .can_close;
     }
-    // `*`, `~~`, and `^` can be intraword, `~` can only be interword if it's subscript, `_` cannot
-    if (delim == b'*' || (delim == b'~' && run_len > 1) || (delim == b'=' && run_len == 2))
+    // `*`, `~`, and `^` can be intraword, `_` cannot
+    if (delim == b'*' || delim == b'~' || (delim == b'=' && run_len == 2))
         && !is_punctuation(prev_char)
     {
         return true;

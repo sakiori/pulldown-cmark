@@ -4301,7 +4301,7 @@ text
     }
 
     #[test]
-    fn double_tildes_flank_as_on_github() {
+    fn tildes_flank_as_on_github() {
         // Each reading is GitHub's. A run beside punctuation needs whitespace or
         // punctuation on its other side, as for `*`; beside a word it can be intraword.
         for (input, struck) in [
@@ -4314,6 +4314,12 @@ text
             ("~~(a)~~b", None),
             ("~~a ~~", None),
             ("~~ a~~", None),
+            ("H~2~O", Some("2")),
+            ("a~b~c", Some("b")),
+            ("word~e~", Some("e")),
+            ("~e~word", Some("e")),
+            ("~e~ b", Some("e")),
+            ("~5 and ~6", None),
         ] {
             let events: Vec<_> = Parser::new_ext(input, Options::ENABLE_STRIKETHROUGH).collect();
             let start = events

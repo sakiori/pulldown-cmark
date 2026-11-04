@@ -59,18 +59,18 @@ Backslash escapes:
 <p><del>This is ~stricken</del></p>
 ````````````````````````````````
 
-Intraword strikeout requires two tildes:
+Intraword strikeout works with one tilde too, as GitHub reads it:
 
 ```````````````````````````````` example_strikethrough
 This~is~nothing
 .
-<p>This~is~nothing</p>
+<p>This<del>is</del>nothing</p>
 ````````````````````````````````
 
 ```````````````````````````````` example_strikethrough
 ~This~is~nothing~
 .
-<p><del>This~is~nothing</del></p>
+<p><del>This</del>is<del>nothing</del></p>
 ````````````````````````````````
 
 Punctuation is used for purposes of determining
