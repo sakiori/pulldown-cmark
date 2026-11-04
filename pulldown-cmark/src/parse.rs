@@ -2827,6 +2827,32 @@ mod test {
     }
 
     #[test]
+    fn list_range_starts_at_its_marker() {
+        // Like a block quote, a list and its items start at the marker, not at the
+        // indentation before it, and the list before them ends at the line's start.
+        for (doc, expected) in [
+            ("  * a\n  * b\n", vec![2..12, 2..6, 8..12]),
+            ("   1) a\n", vec![3..8, 3..8]),
+            ("  -\n", vec![2..4, 2..4]),
+            ("  - [ ] a\n", vec![2..10, 2..10]),
+            ("1. a\n\n  1. b\n", vec![0..13, 0..6, 8..13]),
+            ("- a\n * b\n", vec![0..4, 0..4, 5..9, 5..9]),
+            ("- a\n    * b\n", vec![0..12, 0..12, 8..12, 8..12]),
+            (">   - a\n>   - b\n", vec![4..16, 4..8, 12..16]),
+            ("  > - a\n", vec![4..8, 4..8]),
+        ] {
+            let ranges: Vec<_> = Parser::new_ext(doc, Options::ENABLE_TASKLISTS)
+                .into_offset_iter()
+                .filter_map(|(event, range)| match event {
+                    Event::Start(Tag::List(_) | Tag::Item) => Some(range),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(ranges, expected, "{doc:?}");
+        }
+    }
+
+    #[test]
     fn issue_983_tab_indented_list_offsets() {
         // A nested list indented with a TAB could start on the previous line:
         // inside the code block in the issue's input, or inside `漢` in the

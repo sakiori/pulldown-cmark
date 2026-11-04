@@ -116,6 +116,8 @@ no runner; a Maintainer runs its pipeline here.
 ## Downstream changes
 
 - A list's range ends before the link reference definitions that follow it.
+- A list's and a list item's range starts at the marker, not at the indentation
+  before it.
 - A task list marker lies inside the range of its loose item's paragraph.
 - A repeated link reference definition keeps its range; `RefDefs::iter_all`
   lists every definition in source order, repeated ones included.
