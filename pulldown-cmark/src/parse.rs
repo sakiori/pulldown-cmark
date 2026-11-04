@@ -518,6 +518,13 @@ impl<'input> ParserInner<'input> {
                         });
                         if let Some((html, ix)) = inline_html {
                             let node = scan_nodes_to_ix(&self.tree, next, ix);
+                            // Tables are parsed as-if `\|` were changed to `|` in a discrete
+                            // pass, which the event's text shows and its range does not.
+                            let html = if self.tree.is_in_table() && html.contains("\\|") {
+                                html.replace("\\|", "|").into()
+                            } else {
+                                html
+                            };
                             self.tree[cur_ix].item.body = match html {
                                 // unchanged: rendered straight from the input
                                 CowStr::Borrowed(_) => ItemBody::InlineHtml,
@@ -4124,6 +4131,38 @@ text
                 (Event::End(TagEnd::Paragraph), 0..18),
             ]
         );
+    }
+
+    #[test]
+    fn inline_html_escaped_pipe_in_a_table_cell() {
+        // A table reads `\|` as `|` before the inlines, so raw HTML in a cell holds a
+        // pipe where it is written with a backslash; its range stays what is written.
+        for (cell, html) in [
+            (r"<a href=\|b>", "<a href=|b>"),
+            (r#"<a href="x\|y\|z">"#, r#"<a href="x|y|z">"#),
+            (r"<a href=\\|b>", r"<a href=\|b>"),
+            (r"<!-- a\|b -->", "<!-- a|b -->"),
+            (r"<?a\|b?>", "<?a|b?>"),
+        ] {
+            let input = format!("| h |\n|---|\n| {cell} |\n");
+            let events: Vec<_> = Parser::new_ext(&input, Options::ENABLE_TABLES)
+                .into_offset_iter()
+                .filter(|(event, _)| matches!(event, Event::InlineHtml(_)))
+                .collect();
+            let at = input.find('<').unwrap();
+            assert_eq!(
+                events,
+                [(Event::InlineHtml(html.into()), at..at + cell.len())],
+                "{input:?}"
+            );
+        }
+
+        // Outside a table the backslash stays.
+        let events: Vec<_> = Parser::new(r"a <a href=\|d>")
+            .into_offset_iter()
+            .filter(|(event, _)| matches!(event, Event::InlineHtml(_)))
+            .collect();
+        assert_eq!(events, [(Event::InlineHtml(r"<a href=\|d>".into()), 2..14)]);
     }
 
     #[test]

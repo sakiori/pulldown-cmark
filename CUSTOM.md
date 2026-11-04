@@ -127,6 +127,8 @@ no runner; a Maintainer runs its pipeline here.
   tab, is a list item, as GitHub reads it. This departs on purpose from
   upstream's table reading, which follows Pandoc there, and changes upstream's
   example of it in `pulldown-cmark/specs/table.txt`.
+- In a table cell, the text of inline HTML leaves out the backslash of `\|`, as
+  GitHub reads it, while its range covers what is written.
 - A wikilink closes its own brackets, so a later `]` cannot pair with its
   opener.
 - Forming a link or an image drops the wikilink openers inside its text, so no
