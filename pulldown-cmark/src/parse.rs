@@ -2347,7 +2347,7 @@ impl InlineStack {
     }
 
     /// As in cmark-gfm, a tilde run pairs with the nearest run the rule of three allows, and
-    /// when that one's length differs neither takes effect, though both can still pair later.
+    /// when that one's length differs, it and the runs after it stop being delimiters.
     fn find_tilde_match(
         &mut self,
         tree: &mut Tree<Item>,
@@ -2374,10 +2374,13 @@ impl InlineStack {
         };
         let matching_ix = lowerbound + found;
         let matching_el = self.stack[matching_ix].clone();
-        if matching_el.run_length != run_length {
-            return None;
-        }
-        for el in &self.stack[(matching_ix + 1)..] {
+        let matches = matching_el.run_length == run_length;
+        let first_literal = if matches {
+            matching_ix + 1
+        } else {
+            matching_ix
+        };
+        for el in &self.stack[first_literal..] {
             for i in 0..el.count {
                 tree[el.start + i].item.body = ItemBody::Text {
                     backslash_escaped: false,
@@ -2385,7 +2388,7 @@ impl InlineStack {
             }
         }
         self.truncate(matching_ix);
-        Some(matching_el)
+        matches.then_some(matching_el)
     }
 
     fn trim_lower_bound(&mut self, ix: usize) {

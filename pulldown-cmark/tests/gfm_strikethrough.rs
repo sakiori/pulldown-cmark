@@ -10,6 +10,13 @@ fn a_tilde_run_pairs_with_the_nearest_run_it_can() {
         // An opener of another length in between leaves both literal.
         ("~~see ~/foo~~ tail", "~~see ~/foo~~ tail"),
         ("~~about ~5 min~~", "~~about ~5 min~~"),
+        (
+            "~This ~~is stricken~ but this is not~~",
+            "~This ~~is stricken~ but this is not~~",
+        ),
+        ("~~a ~b~~ c~~", "<del>a ~b~~ c</del>"),
+        ("~a ~~b~ ~~c~~ d", "~a ~~b~ <del>c</del> d"),
+        ("~a ~~b~ c~", "<del>a ~~b~ c</del>"),
         // A run that can also close is passed over, by the rule of three.
         ("~~foo~bar~~ tail", "<del>foo~bar</del> tail"),
         ("~~a~b c~~", "<del>a~b c</del>"),

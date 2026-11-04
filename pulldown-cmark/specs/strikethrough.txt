@@ -116,10 +116,10 @@ A run of the other length that can only open leaves both literal, as GitHub read
 <p>~This ~~is stricken.~</p>
 ````````````````````````````````
 
-The first one wins.
+The first closer takes the nearest opener, and neither of another length stays a delimiter:
 
 ```````````````````````````````` example_strikethrough
 ~This ~~is stricken~ but this is not~~
 .
-<p><del>This ~~is stricken</del> but this is not~~</p>
+<p>~This ~~is stricken~ but this is not~~</p>
 ````````````````````````````````
