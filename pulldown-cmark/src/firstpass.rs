@@ -1207,7 +1207,9 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                     begin_text = ix + count;
                     LoopInstruction::ContinueAndSkip(count - 1)
                 }
-                b'<' if bytes.get(ix + 1) != Some(&b'\\') => {
+                b'<' if bytes.get(ix + 1) != Some(&b'\\')
+                    || (TableParseMode::Active == mode && bytes.get(ix + 2) == Some(&b'|')) =>
+                {
                     // Note: could detect some non-HTML cases and early escape here, but not
                     // clear that's a win.
                     self.tree.append_text(begin_text, ix, backslash_escaped);

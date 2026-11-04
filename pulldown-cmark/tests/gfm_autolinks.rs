@@ -590,3 +590,141 @@ fn link_spans_are_the_address() {
         ]
     );
 }
+
+/// The links and text of `input` from byte `at` on, as they read at their ranges.
+fn read_from(input: &str, at: usize) -> Vec<String> {
+    let mut read = vec![];
+    let mut iter = Parser::new_ext(input, gfm()).into_offset_iter();
+    while let Some((event, range)) = iter.next() {
+        let start = range.start.wrapping_sub(at);
+        let end = range.end.wrapping_sub(at);
+        match event {
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            }) => {
+                let span = iter.link_spans().unwrap().dest_span.clone();
+                let span = &input[span];
+                read.push(format!("{start}..{end} {link_type:?} {dest_url} {span}"));
+            }
+            Event::Text(text) if range.start >= at && !text.is_empty() => {
+                read.push(format!("{start}..{end} {text}"));
+            }
+            _ => {}
+        }
+    }
+    read
+}
+
+#[test]
+fn an_escaped_pipe_in_a_table_cell() {
+    // A table reads `\|` as `|` before the inlines, so an address in a cell has a pipe
+    // where it is written with a backslash: not in its destination or text, but in its
+    // range and its address as written. Each reading is GitHub's, by its Markdown API.
+    for (cell, expected) in [
+        (
+            r"https://x.org/a\|b",
+            &[
+                r"0..18 Autolink https://x.org/a|b https://x.org/a\|b",
+                "0..15 https://x.org/a",
+                "16..18 |b",
+            ][..],
+        ),
+        (
+            r"www.x.org/a\|b\|c",
+            &[
+                r"0..17 Autolink http://www.x.org/a|b|c www.x.org/a\|b\|c",
+                "0..11 www.x.org/a",
+                "12..14 |b",
+                "15..17 |c",
+            ],
+        ),
+        (
+            r"https://x.org/a\|",
+            &[
+                r"0..17 Autolink https://x.org/a| https://x.org/a\|",
+                "0..15 https://x.org/a",
+                "16..17 |",
+            ],
+        ),
+        // `\\|` reads as `\|`, and an address keeps a backslash
+        (
+            r"https://x.org/a\\|b",
+            &[
+                r"0..19 Autolink https://x.org/a\|b https://x.org/a\\|b",
+                r"0..16 https://x.org/a\",
+                "17..19 |b",
+            ],
+        ),
+        (
+            r"https://x.org/a\|b@c.de",
+            &[
+                r"0..23 Autolink https://x.org/a|b@c.de https://x.org/a\|b@c.de",
+                "0..15 https://x.org/a",
+                "16..23 |b@c.de",
+            ],
+        ),
+        (
+            r"<https://x.org/a\|b>",
+            &[
+                r"0..20 Autolink https://x.org/a|b https://x.org/a\|b",
+                "1..16 https://x.org/a",
+                "17..19 |b",
+            ],
+        ),
+        (
+            r"<a\|b@x.org>",
+            &[
+                r"0..12 Email a|b@x.org a\|b@x.org",
+                "1..2 a",
+                "3..11 |b@x.org",
+            ],
+        ),
+        (
+            r"<\|b@x.org>",
+            &[r"0..11 Email |b@x.org \|b@x.org", "2..10 |b@x.org"],
+        ),
+        // a pipe is in no bare email address: it ends one and starts another's text
+        (
+            r"a@x.org\|b",
+            &["0..7 Email a@x.org a@x.org", "0..7 a@x.org", "8..10 |b"],
+        ),
+        (
+            r"a\|b@x.org",
+            &[
+                "0..1 a",
+                "2..3 |",
+                "3..10 Email b@x.org b@x.org",
+                "3..10 b@x.org",
+            ],
+        ),
+    ] {
+        let body = format!("| h |\n|---|\n| {cell} |\n");
+        assert_eq!(read_from(&body, 14), expected, "{body:?}");
+        let head = format!("| {cell} |\n|---|\n");
+        assert_eq!(read_from(&head, 2), expected, "{head:?}");
+    }
+
+    // Outside a table the backslash stays in an address.
+    for (input, expected) in [
+        (
+            r"https://x.org/a\|b",
+            &[
+                r"0..18 Autolink https://x.org/a\|b https://x.org/a\|b",
+                r"0..18 https://x.org/a\|b",
+            ][..],
+        ),
+        (
+            r"<https://x.org/a\|b>",
+            &[
+                r"0..20 Autolink https://x.org/a\|b https://x.org/a\|b",
+                r"1..19 https://x.org/a\|b",
+            ],
+        ),
+        (r"<a\|b@x.org>", &["0..1 <", "1..2 a"]),
+    ] {
+        let read = read_from(input, 0);
+        assert_eq!(read[..expected.len()], *expected, "{input:?}");
+    }
+}

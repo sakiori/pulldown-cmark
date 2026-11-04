@@ -139,5 +139,8 @@ no runner; a Maintainer runs its pipeline here.
   and its backslash lies in neither.
 - GFM extended autolinks, behind `Options::ENABLE_AUTOLINKS`, with
   `OffsetIter::link_spans` giving the address as written.
+- In a table cell, an autolink's destination and text leave out the backslash of
+  `\|`, as GitHub reads them, while its range and `OffsetIter::link_spans` cover
+  what is written.
 
 The repository is MIT-licensed; keep upstream's `LICENSE` files unchanged.

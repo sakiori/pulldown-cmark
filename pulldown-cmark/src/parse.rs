@@ -494,20 +494,19 @@ impl<'input> ParserInner<'input> {
                 ItemBody::MaybeHtml => {
                     let next = self.tree[cur_ix].next;
                     let autolink = if let Some(next_ix) = next {
-                        scan_autolink(block_text, self.tree[next_ix].item.start)
+                        scan_autolink(
+                            block_text,
+                            self.tree[next_ix].item.start,
+                            self.tree.is_in_table(),
+                        )
                     } else {
                         None
                     };
 
                     if let Some((ix, uri, link_type)) = autolink {
                         let node = scan_nodes_to_ix(&self.tree, next, ix);
-                        let text_node = self.tree.create_node(Item {
-                            start: self.tree[cur_ix].item.start + 1,
-                            end: ix - 1,
-                            body: ItemBody::Text {
-                                backslash_escaped: false,
-                            },
-                        });
+                        let (uri, text_node) =
+                            self.make_autolink_text(uri, self.tree[cur_ix].item.start + 1, ix - 1);
                         let link_ix =
                             self.allocs
                                 .allocate_link(link_type, uri, "".into(), "".into());
@@ -1392,18 +1391,7 @@ impl<'input> ParserInner<'input> {
             }
             node
         };
-        let link_text = &self.text[start..end];
-        let body = if link_text.contains('\0') {
-            ItemBody::SynthesizeText(
-                self.allocs
-                    .allocate_cow(CowStr::from_replace_nuls(link_text)),
-            )
-        } else {
-            ItemBody::Text {
-                backslash_escaped: false,
-            }
-        };
-        let text_node = self.tree.create_node(Item { start, end, body });
+        let (dest_url, text_node) = self.make_autolink_text(dest_url, start, end);
         let link_ix = self
             .allocs
             .allocate_link(link_type, dest_url, "".into(), "".into());
@@ -1418,6 +1406,57 @@ impl<'input> ParserInner<'input> {
         self.tree[cur_ix].item.end = end;
         self.tree[cur_ix].child = Some(text_node);
         self.tree[cur_ix].next = node_after;
+    }
+
+    /// Makes the text of an autolink over `start..end`, returned with its destination.
+    /// Tables are parsed as-if `\|` were changed to `|` in a discrete pass, so the
+    /// backslash of a cell's `\|` lies in the link's range but in neither of these.
+    fn make_autolink_text(
+        &mut self,
+        dest_url: CowStr<'input>,
+        start: usize,
+        end: usize,
+    ) -> (CowStr<'input>, TreeIndex) {
+        let in_table = self.tree.is_in_table();
+        let dest_url = if in_table && dest_url.contains("\\|") {
+            dest_url.replace("\\|", "|").into()
+        } else {
+            dest_url
+        };
+        let text = self.text;
+        let (mut first, mut last) = (None, None);
+        let mut piece_start = start;
+        while piece_start < end {
+            let backslash = in_table
+                .then(|| text[piece_start..end].find("\\|"))
+                .flatten()
+                .map(|offset| piece_start + offset);
+            let piece_end = backslash.unwrap_or(end);
+            if piece_start < piece_end {
+                let piece = &text[piece_start..piece_end];
+                let body = if piece.contains('\0') {
+                    ItemBody::SynthesizeText(
+                        self.allocs.allocate_cow(CowStr::from_replace_nuls(piece)),
+                    )
+                } else {
+                    ItemBody::Text {
+                        backslash_escaped: false,
+                    }
+                };
+                let node = self.tree.create_node(Item {
+                    start: piece_start,
+                    end: piece_end,
+                    body,
+                });
+                match last {
+                    Some(last) => self.tree[last].next = Some(node),
+                    None => first = Some(node),
+                }
+                last = Some(node);
+            }
+            piece_start = backslash.map_or(end, |backslash| backslash + 1);
+        }
+        (dest_url, first.unwrap())
     }
 
     fn handle_emphasis_and_hard_break(&mut self) {

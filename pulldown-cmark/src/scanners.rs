@@ -1426,10 +1426,17 @@ pub(crate) fn scan_html_block_inner(
 }
 
 /// Returns (next_byte_offset, uri, type)
-pub(crate) fn scan_autolink(text: &str, start_ix: usize) -> Option<(usize, CowStr<'_>, LinkType)> {
+pub(crate) fn scan_autolink(
+    text: &str,
+    start_ix: usize,
+    is_in_table: bool,
+) -> Option<(usize, CowStr<'_>, LinkType)> {
     scan_uri(text, start_ix)
         .map(|(bytes, uri)| (bytes, uri, LinkType::Autolink))
-        .or_else(|| scan_email(text, start_ix).map(|(bytes, uri)| (bytes, uri, LinkType::Email)))
+        .or_else(|| {
+            scan_email(text, start_ix, is_in_table)
+                .map(|(bytes, uri)| (bytes, uri, LinkType::Email))
+        })
 }
 
 /// Returns (next_byte_offset, uri)
@@ -1473,7 +1480,7 @@ fn scan_uri(text: &str, start_ix: usize) -> Option<(usize, CowStr<'_>)> {
 }
 
 /// Returns (next_byte_offset, email)
-fn scan_email(text: &str, start_ix: usize) -> Option<(usize, CowStr<'_>)> {
+fn scan_email(text: &str, start_ix: usize, is_in_table: bool) -> Option<(usize, CowStr<'_>)> {
     // using a regex library would be convenient, but doing it by hand is not too bad
     let bytes = &text.as_bytes()[start_ix..];
     let mut i = 0;
@@ -1485,6 +1492,7 @@ fn scan_email(text: &str, start_ix: usize) -> Option<(usize, CowStr<'_>)> {
             c if is_ascii_alphanumeric(c) => (),
             b'.' | b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'/' | b'=' | b'?'
             | b'^' | b'_' | b'`' | b'{' | b'|' | b'}' | b'~' | b'-' => (),
+            b'\\' if is_in_table && bytes.get(i) == Some(&b'|') => i += 1,
             b'@' if i > 1 => break,
             _ => return None,
         }
@@ -1895,7 +1903,7 @@ mod test {
             "<a@sixty-three-letters-in-this-identifier-----------------------63>",
         ];
         for email in EMAILS {
-            assert!(scan_email(email, 1).is_some());
+            assert!(scan_email(email, 1, false).is_some());
         }
     }
 
@@ -1911,7 +1919,7 @@ mod test {
             "<a@sixty-four-letters-in-this-identifier-------------------------64>",
         ];
         for email in EMAILS {
-            assert!(scan_email(email, 1).is_none());
+            assert!(scan_email(email, 1, false).is_none());
         }
     }
 
