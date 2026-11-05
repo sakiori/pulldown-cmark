@@ -86,9 +86,12 @@ test:
     - cargo build --workspace
     - cargo test --workspace
 
+# Where upstream's build script regenerates the suite, the fork runs it as an example (CUSTOM.md).
 test-simd-gen-tests:
   extends: .check
   script:
+    - (cd pulldown-cmark && cargo run --example gen-tests --features gen-tests)
+    - git -c safe.directory='*' diff --exit-code -- pulldown-cmark/tests/suite
     - cargo test --features=simd,gen-tests
 
 test-serde:

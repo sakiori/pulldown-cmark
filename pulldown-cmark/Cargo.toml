@@ -20,12 +20,20 @@ exclude = [
     "/azure-pipelines.yml",
 ]
 
-build = "build.rs"
+# A build script is built for the host, and its hash reaches the symbols of every crate that
+# depends on it, so one source built for WebAssembly on two hosts would give two binaries.
+build = false
 
 [[bin]]
 name = "pulldown-cmark"
 required-features = ["getopts", "std"]
 doc = false
+
+# Generates tests/suite/ from specs/, by paths relative to this directory.
+[[example]]
+name = "gen-tests"
+path = "build.rs"
+required-features = ["gen-tests"]
 
 [[example]]
 name = "event-filter"

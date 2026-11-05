@@ -16,6 +16,14 @@ consumer depends on it by Git revision, a commit of `main`, which is never
 rewritten, so every revision a consumer took stays fetchable. The crates keep
 upstream's versions, which change only with upstream updates.
 
+The crate has no build script, and an update keeps it that way: a build script
+is built for the host, and its hash reaches the symbols of every crate that
+depends on it, so one source built for WebAssembly on two hosts would give two
+binaries. A consumer that commits such a binary and compares it with a rebuild
+needs them equal, and so also leaves off the `serde` feature, whose derive is a
+proc-macro and does the same. Upstream's `build.rs` only generates the spec
+tests, so it stays where it is and runs as an example.
+
 ## Merging into `main`
 
 `main` changes only through merge requests and is never force-pushed or
@@ -56,8 +64,10 @@ default.
 
 A downstream change carries the tests that state its behavior: unit tests in
 the module it changes, integration tests under `pulldown-cmark/tests/`, or
-examples in `pulldown-cmark/specs/`, from which `cargo test --features
-gen-tests` regenerates `pulldown-cmark/tests/suite/`. Verify a change against
+examples in `pulldown-cmark/specs/`, from which `cargo run --example gen-tests
+--features gen-tests`, run in `pulldown-cmark/`, regenerates
+`pulldown-cmark/tests/suite/`; upstream's `cargo test --features gen-tests`, which
+the spec files' headers still name, only runs the tests. Verify a change against
 the current `main` before queuing it.
 
 ## Upstream updates
@@ -79,7 +89,9 @@ The downstream changes sit in the parser's core, so conflicts are expected in
 on its merits, keeping what upstream's change intends and what the downstream
 change guarantees; the fork's tests and upstream's spec tests decide, and the
 merge request's pipeline runs both. A conflict in `pulldown-cmark/tests/suite/`
-is resolved by regenerating the files from the resolved specs. When upstream
+is resolved by regenerating the files from the resolved specs, and so is a suite
+upstream left behind its specs, which fails `test-simd-gen-tests`: regenerate
+and commit it on the update branch. When upstream
 fixes a defect a downstream change fixes, the update takes upstream's fix and
 drops the downstream code and the tests upstream's now cover.
 
