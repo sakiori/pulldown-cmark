@@ -1,5 +1,5 @@
 integration = "main"
-publish = { remote = "origin", via = "merge-request" }
+publish = { remote = "origin", via = "merge-request", queue = "sakiori-merge" }
 install = "cargo fetch --locked"
 # The steps of upstream's .github/workflows/rust.yml, with its RUSTFLAGS, on the stable toolchain
 # and on the MSRV, which needs a rustup toolchain named 1.71.1, and the wasm32-unknown-unknown
