@@ -125,15 +125,15 @@ Jobs run on one of the group's unprivileged Linux runners, chosen by the
 workflow rules of `.gitlab-ci.yml` from `CI_COMMIT_REF_PROTECTED`, the predicate
 by which GitLab gives a pipeline protected runners, so a protected pipeline
 never falls back to an unprotected one. The schedule's pipeline on `main` runs
-on `sakiori-oss-linux-protected`, which takes jobs of protected refs only, and
-each of its jobs clones a fresh working copy, since `git-intake-sync` holds the
-bot's token there. The merge queue's pipelines, which `sakiori-merge` starts for
-a head it rebased, run on `sakiori-oss-queue`, unprotected like
-`sakiori-oss-linux`, on slots no other pipeline takes. Every other pipeline, the
-update's merge request pipelines with upstream's code among them, runs on
-`sakiori-oss-linux`, which holds no credentials. A merge request pipeline gets
-the protected runner only between two protected branches, and `main` is the
-only one. A merge request from a fork outside the group finds no runner; a
-Maintainer runs its pipeline here.
+on `linux`, which takes jobs of protected refs only, and each of its jobs clones
+a fresh working copy, since `git-intake-sync` holds the bot's token there. The
+update's merge request pipelines, from `git-intake/update` with upstream's code,
+run on `linux-intake`, ahead of every other unprotected pipeline. The merge
+queue's pipelines, which `sakiori-merge` starts for a head it rebased, run on
+`linux-queue`, on slots no other pipeline takes. Every other pipeline runs on
+`linux-check`. The three are unprotected and hold no credentials. A merge
+request pipeline gets the protected runner only between two protected branches,
+and `main` is the only one. A merge request from a fork outside the group finds
+no runner; a Maintainer runs its pipeline here.
 
 The repository is MIT-licensed; keep upstream's `LICENSE` files unchanged.
