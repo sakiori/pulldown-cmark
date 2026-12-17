@@ -108,18 +108,17 @@ mod linklabel;
 mod parse;
 mod puncttable;
 mod scanners;
-mod source_refdefs;
 mod strings;
 mod tree;
 
 use core::fmt::Display;
 
+pub use crate::parse::link_spans::{LinkSpans, SourceRefDefs};
 pub use crate::{
     parse::{
-        BrokenLink, BrokenLinkCallback, DefaultParserCallbacks, LinkDef, LinkSpans, OffsetIter,
-        Parser, ParserCallbacks, RefDefs,
+        BrokenLink, BrokenLinkCallback, DefaultParserCallbacks, LinkDef, OffsetIter, Parser,
+        ParserCallbacks, RefDefs,
     },
-    source_refdefs::SourceRefDefs,
     strings::{CowStr, InlineStr},
     utils::*,
 };

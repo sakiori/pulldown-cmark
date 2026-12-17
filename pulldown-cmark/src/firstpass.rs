@@ -13,7 +13,7 @@ use crate::{
     linklabel::{scan_link_label_rest, LinkLabel},
     parse::{
         scan_containers, Allocations, FootnoteDef, HeadingAttributes, Item, ItemBody, LinkDef,
-        LinkSpans, ListFlags, LINK_MAX_NESTED_PARENS,
+        ListFlags, LINK_MAX_NESTED_PARENS,
     },
     scanners::*,
     strings::CowStr,
@@ -465,15 +465,14 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         }
 
         // parse refdef
-        while let Some((bytecount, label, link_def, spans)) =
+        while let Some((bytecount, label, link_def)) =
             self.parse_refdef_total(start_ix + line_start.bytes_scanned())
         {
+            self.allocs
+                .push_source_refdef(&self.tree, self.options, self.text, &label, &link_def);
             // A list ends before the definitions that follow it, as it ends before a
             // paragraph. Once it is closed, this is a no-op for the definitions after the first.
             self.finish_list(start_ix);
-            self.allocs
-                .source_refdefs
-                .push(label.clone(), link_def.clone(), spans);
             self.allocs.refdefs.insert_if_not_set(label, link_def);
             let container_start = start_ix + line_start.bytes_scanned();
             let mut ix = container_start + bytecount;
@@ -2028,10 +2027,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
     }
 
     /// Returns number of bytes scanned, label and definition on success.
-    fn parse_refdef_total(
-        &mut self,
-        start: usize,
-    ) -> Option<(usize, LinkLabel<'a>, LinkDef<'a>, LinkSpans)> {
+    fn parse_refdef_total(&mut self, start: usize) -> Option<(usize, LinkLabel<'a>, LinkDef<'a>)> {
         let bytes = &self.text.as_bytes()[start..];
         if bytes.get(0) != Some(&b'[') {
             return None;
@@ -2042,8 +2038,8 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             return None;
         }
         i += 1;
-        let (bytecount, link_def, spans) = self.scan_refdef(start, start + i)?;
-        Some((bytecount + i, label, link_def, spans))
+        let (bytecount, link_def) = self.scan_refdef(start, start + i)?;
+        Some((bytecount + i, label, link_def))
     }
 
     /// Returns number of bytes and number of newlines
@@ -2165,13 +2161,9 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         None
     }
 
-    /// Returns # of bytes, definition and the spans of its destination and title.
+    /// Returns # of bytes and definition.
     /// Assumes the label of the reference including colon has already been scanned.
-    fn scan_refdef(
-        &self,
-        span_start: usize,
-        start: usize,
-    ) -> Option<(usize, LinkDef<'a>, LinkSpans)> {
+    fn scan_refdef(&self, span_start: usize, start: usize) -> Option<(usize, LinkDef<'a>)> {
         let bytes = self.text.as_bytes();
 
         // whitespace between label and url (including up to one newline)
@@ -2182,8 +2174,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         if dest_length == 0 {
             return None;
         }
-        let dest_start = i + usize::from(bytes[i] == b'<');
-        let dest_span = dest_start..dest_start + dest.len();
         let dest = unescape(dest, self.tree.is_in_table());
         i += dest_length;
 
@@ -2194,10 +2184,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 dest,
                 title: None,
                 span: span_start..i,
-            },
-            LinkSpans {
-                dest_span,
-                title_span: None,
             },
         );
 
@@ -2225,7 +2211,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             if scan_blank_line(&bytes[i..]).is_some() {
                 backup.0 = i - start;
                 backup.1.span = span_start..i;
-                backup.2.title_span = Some(i - title_length + 1..i - 1);
                 backup.1.title = Some(unescape(title, self.tree.is_in_table()));
                 return Some(backup);
             }

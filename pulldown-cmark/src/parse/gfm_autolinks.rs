@@ -6,7 +6,7 @@
 
 use alloc::{string::String, vec::Vec};
 
-use super::{scan_nodes_to_ix, Item, ItemBody, LinkSpans, ParserInner};
+use super::{scan_nodes_to_ix, Item, ItemBody, ParserInner};
 use crate::{
     scanners::*,
     strings::CowStr,
@@ -344,13 +344,7 @@ impl<'input> ParserInner<'input> {
         let link_ix = self
             .allocs
             .allocate_link(link_type, dest_url, "".into(), "".into());
-        self.allocs.set_link_spans(
-            link_ix,
-            LinkSpans {
-                dest_span: start..end,
-                title_span: None,
-            },
-        );
+        self.allocs.source_links.set_dest(link_ix, start..end);
         self.tree[cur_ix].item.body = ItemBody::Link(link_ix);
         self.tree[cur_ix].item.end = end;
         self.tree[cur_ix].child = Some(text_node);

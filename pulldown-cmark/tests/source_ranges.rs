@@ -182,6 +182,40 @@ fn link_destination_and_title_offsets() {
 }
 
 #[test]
+fn link_ranges_past_a_block_quote_prefix() {
+    // A link or a definition goes on in the next line of a block quote, past its `>`: before
+    // a destination, and between a title and the `)` that ends the link.
+    for (doc, dest, title) in [
+        (">[](b \"\"\n>)", 4..5, Some(7..7)),
+        (">[](\n>)", 6..6, None),
+    ] {
+        let mut iter = Parser::new(doc).into_offset_iter();
+        let mut spans = Vec::new();
+        while let Some((event, _)) = iter.next() {
+            if let Event::Start(Tag::Link { .. }) = event {
+                spans.push(iter.link_spans().cloned());
+            }
+        }
+        let expected = (dest, title);
+        let spans: Vec<_> = spans
+            .into_iter()
+            .map(|spans| spans.map(|spans| (spans.dest_span, spans.title_span)))
+            .collect();
+        assert_eq!(spans, [Some(expected)], "{doc:?}");
+    }
+
+    let doc = ">[a]:\n>b";
+    let parser = Parser::new(doc);
+    let definitions = parser.source_reference_definitions();
+    let spans: Vec<_> = definitions
+        .iter()
+        .map(|(_, definition)| definitions.link_spans(definition).cloned())
+        .map(|spans| spans.map(|spans| (spans.dest_span, spans.title_span)))
+        .collect();
+    assert_eq!(spans, [Some((7..8, None))]);
+}
+
+#[test]
 fn link_reference_definition_destination_and_title_offsets() {
     let doc = "[a]: /u\n[b]:\n  <c d>\n  \"e\n  f\"\n> [g]: h (i)\n";
     let mut iter = Parser::new(doc).into_offset_iter();

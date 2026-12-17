@@ -39,7 +39,6 @@ use crate::{
     firstpass::run_first_pass,
     linklabel::{scan_link_label_rest, FootnoteLabel, LinkLabel, ReferenceLabel},
     scanners::*,
-    source_refdefs::SourceRefDefs,
     strings::CowStr,
     tree::{Tree, TreeIndex},
     utils::Either,
@@ -49,6 +48,7 @@ use crate::{
 
 // The downstream fork's own files, which CUSTOM.md lists.
 pub(crate) mod gfm_autolinks;
+pub(crate) mod link_spans;
 
 // Allowing arbitrary depth nested parentheses inside link destinations
 // can create denial of service vulnerabilities if we're not careful.
@@ -352,12 +352,6 @@ impl<'input, CB: ParserCallbacks<'input>> Parser<'input, CB> {
         &self.inner.allocs.refdefs
     }
 
-    /// Returns every link reference definition of the document in source order, with
-    /// the source ranges of its destination and title.
-    pub fn source_reference_definitions(&self) -> &SourceRefDefs<'input> {
-        &self.inner.allocs.source_refdefs
-    }
-
     /// Consumes the event iterator and produces an iterator that produces
     /// `(Event, Range)` pairs, where the `Range` value maps to the corresponding
     /// range in the markdown source.
@@ -501,13 +495,7 @@ impl<'input> ParserInner<'input> {
                             self.allocs
                                 .allocate_link(link_type, uri, "".into(), "".into());
                         let dest_span = self.tree[cur_ix].item.start + 1..ix - 1;
-                        self.allocs.set_link_spans(
-                            link_ix,
-                            LinkSpans {
-                                dest_span,
-                                title_span: None,
-                            },
-                        );
+                        self.allocs.source_links.set_dest(link_ix, dest_span);
                         self.tree[cur_ix].item.body = ItemBody::Link(link_ix);
                         self.tree[cur_ix].item.end = ix;
                         self.tree[cur_ix].next = node;
@@ -757,9 +745,10 @@ impl<'input> ParserInner<'input> {
                             continue;
                         }
                         let next = self.tree[cur_ix].next;
-                        if let Some((next_ix, url, title, spans)) =
+                        if let Some((next_ix, url, title)) =
                             self.scan_inline_link(block_text, self.tree[cur_ix].item.end, next)
                         {
+                            let spans = self.inline_link_spans(block_text, cur_ix, next_ix);
                             let next_node = scan_nodes_to_ix(&self.tree, next, next_ix);
                             if let Some(prev_ix) = prev {
                                 self.tree[prev_ix].next = None;
@@ -769,7 +758,7 @@ impl<'input> ParserInner<'input> {
                             let link_ix =
                                 self.allocs
                                     .allocate_link(LinkType::Inline, url, title, "".into());
-                            self.allocs.set_link_spans(link_ix, spans);
+                            self.allocs.source_links.set(link_ix, spans);
                             self.tree[cur_ix].item.body = if tos.ty == LinkStackTy::Image {
                                 ItemBody::Image(link_ix)
                             } else {
@@ -942,16 +931,9 @@ impl<'input> ParserInner<'input> {
                                         callbacks,
                                     )
                                 {
-                                    // `None` if the destination came from a callback
-                                    let def_spans = self.allocs.refdefs.get(&id);
-                                    let def_spans = def_spans
-                                        .and_then(|def| self.allocs.source_refdefs.link_spans(def))
-                                        .cloned();
                                     let link_ix =
                                         self.allocs.allocate_link(def_link_type, url, title, id);
-                                    if let Some(spans) = def_spans {
-                                        self.allocs.set_link_spans(link_ix, spans);
-                                    }
+                                    self.allocs.set_reference_link_spans(link_ix);
                                     self.tree[tos.node].item.body = if tos.ty == LinkStackTy::Image
                                     {
                                         ItemBody::Image(link_ix)
@@ -1120,13 +1102,7 @@ impl<'input> ParserInner<'input> {
                     "".into(),
                 );
                 let dest_span = start_ix..start_ix + wikiname.len();
-                self.allocs.set_link_spans(
-                    link_ix,
-                    LinkSpans {
-                        dest_span,
-                        title_span: None,
-                    },
-                );
+                self.allocs.source_links.set_dest(link_ix, dest_span);
                 if let Some(prev_ix) = prev {
                     self.tree[prev_ix].next = None;
                 }
@@ -1482,7 +1458,7 @@ impl<'input> ParserInner<'input> {
         underlying: &'input str,
         mut ix: usize,
         node: Option<TreeIndex>,
-    ) -> Option<(usize, CowStr<'input>, CowStr<'input>, LinkSpans)> {
+    ) -> Option<(usize, CowStr<'input>, CowStr<'input>)> {
         if underlying.as_bytes().get(ix) != Some(&b'(') {
             return None;
         }
@@ -1506,19 +1482,15 @@ impl<'input> ParserInner<'input> {
         scan_separator(&mut ix);
 
         let (dest_length, dest) = scan_link_dest(underlying, ix, LINK_MAX_NESTED_PARENS)?;
-        let dest_start = ix + usize::from(underlying.as_bytes().get(ix) == Some(&b'<'));
-        let dest_span = dest_start..dest_start + dest.len();
         let dest = unescape(dest, self.tree.is_in_table());
         ix += dest_length;
 
         let title_sep = scan_separator(&mut ix);
 
-        let mut title_span = None;
         let title = if let Some((bytes_scanned, t)) = self.scan_link_title(underlying, ix, node) {
             if title_sep == 0 {
                 return None;
             }
-            title_span = Some(ix + 1..ix + bytes_scanned - 1);
             ix += bytes_scanned;
             scan_separator(&mut ix);
             t
@@ -1530,15 +1502,7 @@ impl<'input> ParserInner<'input> {
         }
         ix += 1;
 
-        Some((
-            ix,
-            dest,
-            title,
-            LinkSpans {
-                dest_span,
-                title_span,
-            },
-        ))
+        Some((ix, dest, title))
     }
 
     // returns (bytes scanned, title cow)
@@ -2336,20 +2300,6 @@ impl<'a> LinkDef<'a> {
     }
 }
 
-/// Source ranges of the destination and title of a link, an image or a reference
-/// definition, as given by [`OffsetIter::link_spans`] and
-/// [`SourceRefDefs::link_spans`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct LinkSpans {
-    /// The destination as written, inside the `<` and `>` of an angle-bracketed
-    /// destination or an autolink. An empty destination has an empty range where it is.
-    /// For a wikilink, the page name.
-    pub dest_span: Range<usize>,
-    /// The title inside its delimiters, or `None` without a title.
-    pub title_span: Option<Range<usize>>,
-}
-
 /// Contains the destination URL, title and source span of a reference definition.
 #[derive(Clone, Debug)]
 pub struct FootnoteDef {
@@ -2479,9 +2429,7 @@ pub(crate) struct Allocations<'a> {
     pub refdefs: RefDefs<'a>,
     pub footdefs: FootnoteDefs<'a>,
     links: Vec<(LinkType, CowStr<'a>, CowStr<'a>, CowStr<'a>)>,
-    /// Indexed like `links`; `None` where the destination is not in the source.
-    link_spans: Vec<Option<LinkSpans>>,
-    pub source_refdefs: SourceRefDefs<'a>,
+    pub source_links: link_spans::SourceLinks<'a>,
     cows: Vec<CowStr<'a>>,
     alignments: Vec<Vec<Alignment>>,
     headings: Vec<HeadingAttributes<'a>>,
@@ -2589,8 +2537,7 @@ impl<'a> Allocations<'a> {
                 FootnoteDefs::CaseInsensitive(Default::default())
             },
             links: Vec::with_capacity(128),
-            link_spans: Vec::new(),
-            source_refdefs: SourceRefDefs::default(),
+            source_links: Default::default(),
             cows: Vec::new(),
             alignments: Vec::new(),
             headings: Vec::new(),
@@ -2632,17 +2579,6 @@ impl<'a> Allocations<'a> {
 
     pub fn take_cow(&mut self, ix: CowIndex) -> CowStr<'a> {
         core::mem::replace(&mut self.cows[ix.0], "".into())
-    }
-
-    pub fn set_link_spans(&mut self, ix: LinkIndex, spans: LinkSpans) {
-        if self.link_spans.len() <= ix.0 {
-            self.link_spans.resize(ix.0 + 1, None);
-        }
-        self.link_spans[ix.0] = Some(spans);
-    }
-
-    pub fn link_spans(&self, ix: LinkIndex) -> Option<&LinkSpans> {
-        self.link_spans.get(ix.0)?.as_ref()
     }
 
     pub fn take_link(&mut self, ix: LinkIndex) -> (LinkType, CowStr<'a>, CowStr<'a>, CowStr<'a>) {
@@ -2770,47 +2706,6 @@ impl<'a, CB: ParserCallbacks<'a>> OffsetIter<'a, CB> {
     /// Returns a reference to the internal reference definition tracker.
     pub fn reference_definitions(&self) -> &RefDefs<'a> {
         self.parser.reference_definitions()
-    }
-
-    /// Returns every link reference definition of the document in source order, with
-    /// the source ranges of its destination and title.
-    pub fn source_reference_definitions(&self) -> &SourceRefDefs<'a> {
-        self.parser.source_reference_definitions()
-    }
-
-    /// Returns the source ranges of the destination and title of the innermost link or
-    /// image that has started and not yet ended: the one whose [`Event::Start`] was
-    /// returned last, or that encloses the event returned last.
-    ///
-    /// For a reference link or image, these are the ranges in its definition. Returns
-    /// `None` outside links and images, and for a link whose destination does not come
-    /// from the source but from a [`ParserCallbacks::handle_broken_link`] callback.
-    ///
-    /// ```
-    /// use pulldown_cmark::{Event, Parser, Tag};
-    ///
-    /// let text = "[a](<b c> 'd') and [e]\n\n[e]: f";
-    /// let mut iter = Parser::new(text).into_offset_iter();
-    /// let mut ranges = Vec::new();
-    /// while let Some((event, _)) = iter.next() {
-    ///     if let Event::Start(Tag::Link { .. }) = event {
-    ///         let spans = iter.link_spans().unwrap();
-    ///         ranges.push((
-    ///             &text[spans.dest_span.clone()],
-    ///             spans.title_span.clone().map(|title| &text[title]),
-    ///         ));
-    ///     }
-    /// }
-    /// assert_eq!(ranges, [("b c", Some("d")), ("f", None)]);
-    /// ```
-    pub fn link_spans(&self) -> Option<&LinkSpans> {
-        // After a start event the tree has descended into the started item, so the top of
-        // its spine is the innermost open item.
-        let inner = &self.parser.inner;
-        match inner.tree[inner.tree.peek_up()?].item.body {
-            ItemBody::Link(ix) | ItemBody::Image(ix) => inner.allocs.link_spans(ix),
-            _ => None,
-        }
     }
 }
 

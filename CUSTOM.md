@@ -60,20 +60,26 @@ parser's private state is a child module of `parse`, in
   `handle_inline` ends with `handle_email_autolinks`. The patterns that guard
   them against super-linear parsing are in `dos-fuzzer/src/downstream.rs`,
   which `regression_test` calls before upstream's own patterns.
-- **The reference definitions as written** are in
-  `pulldown-cmark/src/source_refdefs.rs`, the type `SourceRefDefs`. It is a
-  field of `Allocations` in `parse.rs`, which `Parser::source_reference_definitions`
-  and `OffsetIter::source_reference_definitions` return, and the first pass
-  pushes each definition to it in `parse_block`, beside upstream's
-  `refdefs.insert_if_not_set`. `lib.rs` declares the module and exports the
-  type.
+- **The source ranges of link destinations and titles, and the reference
+  definitions as written**, are in `pulldown-cmark/src/parse/link_spans.rs`:
+  the types `LinkSpans` and `SourceRefDefs`, `OffsetIter::link_spans` and the
+  two `source_reference_definitions`. Upstream's scanners return what they
+  return upstream, and the file finds the ranges itself, from where a link or a
+  definition starts, by the steps of upstream's `scan_inline_link` and
+  `scan_refdef`. Upstream's files keep one field, `source_links` of
+  `Allocations`, and a call where a link or a definition is made. In
+  `parse.rs`, `handle_inline_pass1` calls `set_dest` for a `<...>` autolink,
+  `inline_link_spans` and `set` for an inline link and
+  `set_reference_link_spans` for a reference, and `handle_wikilink` calls
+  `set_dest`. In `firstpass.rs`, `parse_block` calls `push_source_refdef`
+  before upstream's `refdefs.insert_if_not_set`. `lib.rs` exports the two types
+  in a `pub use` line of its own.
 
 The other downstream changes still sit inside upstream's files: in functions of
-`pulldown-cmark/src/firstpass.rs`, `parse.rs` and `scanners.rs`, in `lib.rs`
-(the export of `LinkSpans`), in `main.rs` (the `--enable-autolinks` flag), in
-`pulldown-cmark/Cargo.toml` (the crate without a build script) and in the
-examples of upstream's specs that the fork reads otherwise, with their tests in
-`tests/suite/`.
+`pulldown-cmark/src/firstpass.rs`, `parse.rs` and `scanners.rs`, in `main.rs`
+(the `--enable-autolinks` flag), in `pulldown-cmark/Cargo.toml` (the crate
+without a build script) and in the examples of upstream's specs that the fork
+reads otherwise, with their tests in `tests/suite/`.
 
 A file of the fork's own ends the conflicts of text, not the dependence on
 upstream's code:
@@ -86,6 +92,11 @@ upstream's code:
   before an address having consecutive tree indices, and `handle_email_autolinks`
   relies on the parser running inline parsing again when it enters a link or an
   image, which is how it finds itself inside one.
+  `link_spans.rs` repeats how upstream's `scan_inline_link` and `scan_refdef`
+  skip the space and the container prefixes between the parts of a link; when
+  upstream changes those steps, the ranges follow them only once the file does.
+  A build with debug assertions, as the tests are, stops where the repeated
+  steps do not end where upstream's parse ended.
 - A call at the end of a list that upstream appends to conflicts when upstream
   appends there: `marker_bytes` comes after the last option in `special_bytes`
   and in `compute_lookup`.
@@ -93,6 +104,15 @@ upstream's code:
   file does there reads no further than the items of that level, or nested
   links take quadratic time. `pulldown-cmark/tests/linear_time.rs` fails on
   such growth, at sizes the regressions of `dos-fuzzer` do not reach.
+- Three calls cost time where the code they replaced cost none, and it shows
+  only on documents of one kind of thing. With autolinks on,
+  `handle_email_autolinks` walks the resolved items of every block: up to 7% of
+  the parsing time of a document of nothing but inline links with titles.
+  `inline_link_spans` scans each inline link's destination a second time: up
+  to a tenth more on the same document. `push_source_refdef` scans each
+  definition a second time: up to a tenth more on a document of nothing but
+  definitions inside a block quote, and about half that outside one. An
+  ordinary document parses within 2% of the time it took before any of them.
 
 ## Merging into `main`
 
