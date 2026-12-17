@@ -100,14 +100,25 @@ changes that workflow, such as its feature variants, jobs or the MSRV in
 with `MSRV_IMAGE`, in the same update. Upstream's `.github/` stays as upstream
 has it; it does not run on GitLab.
 
+The pipeline is built from the components of the shared CI flow,
+[sakiori-oss/ci](https://gitlab.com/sakiori-oss/ci), pinned to one version in
+every `include` line of `.gitlab-ci.yml`; its README says what each component
+does and what it relies on. That version pins every tool and job image. The
+group's Renovate bot raises it, all lines together, and moves nothing else
+(`renovate.json5`): upstream's dependencies arrive with upstream updates.
+
 Two things differ from upstream's checks on purpose. They run on the Rust that
-`rust-toolchain.toml` pins, which `RUST_IMAGE` in `.gitlab-ci.yml` carries,
-where upstream takes stable and nightly as they come; `msrv` alone runs on the
-MSRV, by `MSRV_IMAGE` and `RUSTUP_TOOLCHAIN`. The file also chooses the Rust of
-a maintainer's clone, so `git intake verify` checks an update on the same
-Rust. A new Rust moves the file and the image together; `ci-scripts` fails
-when they differ. Should upstream add a `rust-toolchain.toml` of its own, the
-update meets an add/add conflict there: keep the fork's file.
+`rust-toolchain.toml` pins, where upstream takes stable and nightly as they
+come; `msrv` alone runs on the MSRV, in the official image `MSRV_IMAGE` with
+`RUSTUP_TOOLCHAIN`, and installs the flow's tools there. The other jobs run in
+the flow's Rust image, and its Rust must be the file's: rustup downloads no
+other in CI, so on a differing release a job fails at its first `cargo` and
+names the missing toolchain. A version of the flow that brings a new Rust
+therefore moves `rust-toolchain.toml` to that release in the same merge
+request. The file also chooses the Rust of a maintainer's clone, so `git intake
+verify` checks an update on the same Rust. Should upstream add a
+`rust-toolchain.toml` of its own, the update meets an add/add conflict there:
+keep the fork's file.
 
 And cargo-deny checks the dependencies, as `deny.toml` sets it. Its bans,
 sources and licences, the `deny` job, stop a merge request. Its advisories and
@@ -132,20 +143,23 @@ job stays failing until an update takes it.
   matches `git-intake/update`, and merge request pipelines get no protected
   variables or runners.
 - Pipeline variables allowed to no one, and no project or group CI/CD variable
-  named `LINUX_RUNNER` or `GIT_STRATEGY`: the workflow rules of `.gitlab-ci.yml`
-  set both to choose a pipeline's runner and its fresh clone, and a variable of
-  that name would override them.
+  named `LINUX_RUNNER`, `GIT_STRATEGY` or `RUST_IMAGE`: the flow's `pipeline`
+  component sets them to choose a pipeline's runner, its fresh clone and its
+  image, and a variable of that name would override them.
 - `GITLAB_TOKEN`: the group release bot's personal access token (`api`,
   `write_repository`), protected, masked and hidden, environment `git-intake`.
   Replace it before it expires.
 - One daily pipeline schedule on `main`, owned by the release bot.
+- `sakiori-oss-renovate-bot`, the group's Renovate bot, a Developer of the
+  project.
 
 ## Runners
 
 Jobs run on one of the group's unprivileged Linux runners, chosen by the
-workflow rules of `.gitlab-ci.yml` from `CI_COMMIT_REF_PROTECTED`, the predicate
-by which GitLab gives a pipeline protected runners, so a protected pipeline
-never falls back to an unprotected one. The schedule's pipeline on `main` runs
+workflow rules of the flow's `pipeline` component from
+`CI_COMMIT_REF_PROTECTED`, the predicate by which GitLab gives a pipeline
+protected runners, so a protected pipeline never falls back to an unprotected
+one. The schedule's pipeline on `main` runs
 on `linux`, which takes jobs of protected refs only, and each of its jobs clones
 a fresh working copy, since `git-intake-sync` holds the bot's token there. The
 update's merge request pipelines, from `git-intake/update` with upstream's code,

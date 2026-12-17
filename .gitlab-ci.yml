@@ -1,127 +1,51 @@
-# Pipelines of sakiori-oss/pulldown-cmark on GitLab.com. CUSTOM.md describes the project settings
+# Pipelines of sakiori-oss/pulldown-cmark on GitLab.com, on the shared CI flow of sakiori-oss/ci,
+# whose README describes the components included below. CUSTOM.md describes the project settings
 # they rely on. The fork publishes no releases, so no pipeline builds, tags or publishes anything.
 #
 # - Merge request: the checks of upstream's .github/workflows/rust.yml, as named in
-#   .git-intake.toml, deny, deny-advisories and ci-scripts. An update that git intake opens is verified the same way.
-# - Schedule on main: git-intake-sync takes upstream through a merge request.
+#   .git-intake.toml, then deny and deny-advisories. An update that git intake opens is verified
+#   the same way.
+# - Schedule on main: git-intake-sync, of the upstream-sync component, takes upstream through a
+#   merge request, pushing as the group's release bot with GITLAB_TOKEN.
 #
 # Upstream runs its checks on stable and nightly Rust; here they run on the Rust that
-# rust-toolchain.toml pins, which RUST_IMAGE carries, and a nightly breakage is upstream's to meet
-# first. Jobs run on one of the group's x86_64 Linux runners: a pipeline that
-# GitLab runs for a protected ref, the schedule's on main, on the one tagged linux, which takes
-# protected refs only, the pipelines of an upstream update, whose merge requests come from
-# git-intake/ branches, on the unprotected one tagged linux-intake, the merge queue's pipelines,
-# which sakiori-merge starts for a head it rebased, on the unprotected one tagged linux-queue, and
-# every other pipeline, the other merge request pipelines among them, on the unprotected one tagged
-# linux-check. Tools are pinned by version and SHA-256 in .gitlab/scripts/install-tools.sh, images
-# by digest.
-#
-# The jobs that compile Rust compile through kache, the compile cache that the group's Linux runners
-# configure for every job; the runner's cache keeps only Cargo's downloads. Merge request pipelines
-# read and write one cache that the merge requests of all the group's projects share. They also
-# read the group's protected cache, which only jobs of protected refs write; in this project nothing
-# writes it, since the one protected pipeline, the schedule on main, runs git-intake-sync alone and
-# compiles nothing.
+# rust-toolchain.toml pins, which must be the Rust of the flow's image, and a nightly breakage is
+# upstream's to meet first. msrv alone runs on the MSRV, in the official image of that release, and
+# installs the flow's tools there. The pipeline component chooses each pipeline's runner and job
+# defaults; the flow's version pins every tool and image.
 
-workflow:
-  rules:
-    # Merge request pipelines and the default branch's schedule run; no other pipeline does.
-    - if: $CI_PIPELINE_SOURCE != "merge_request_event" && ($CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH || $CI_PIPELINE_SOURCE != "schedule")
-      when: never
-    # GitLab gives a pipeline protected runners exactly when CI_COMMIT_REF_PROTECTED is true. The
-    # protected runner's jobs, git-intake-sync with the bot's token among them, each clone a fresh
-    # working copy.
-    - if: $CI_COMMIT_REF_PROTECTED == "true"
-      variables:
-        LINUX_RUNNER: linux
-        GIT_STRATEGY: clone
-    # An upstream update's pipelines run first, ahead of every other unprotected pipeline.
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^git-intake\//
-      variables:
-        LINUX_RUNNER: linux-intake
-    # The merge queue's pipeline, of a head the queue rebased and lands on success, runs on slots
-    # no other pipeline takes, so a landing never waits behind other merge requests' checks.
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $GITLAB_USER_LOGIN == "sakiori-merge"
-      variables:
-        LINUX_RUNNER: linux-queue
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_BRANCH
-      variables:
-        LINUX_RUNNER: linux-check
-  auto_cancel:
-    on_new_commit: interruptible
+include:
+  - component: gitlab.com/sakiori-oss/ci/pipeline@0.1.0
+    inputs:
+      skip:
+        # Merge request pipelines and the default branch's schedule run; no other pipeline does.
+        - if: $CI_PIPELINE_SOURCE != "merge_request_event" && ($CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH || $CI_PIPELINE_SOURCE != "schedule")
+          when: never
+  - component: gitlab.com/sakiori-oss/ci/rust@0.1.0
+  - component: gitlab.com/sakiori-oss/ci/tools@0.1.0
+  - component: gitlab.com/sakiori-oss/ci/upstream-sync@0.1.0
+    inputs:
+      stage: check
+      rules:
+        - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PROJECT_PATH == "sakiori-oss/pulldown-cmark"
 
 stages:
   - check
 
 variables:
   GIT_DEPTH: "1"
-  # The Rust of rust-toolchain.toml.
-  RUST_IMAGE: rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2
   # The minimum supported Rust version, rust-version in pulldown-cmark/Cargo.toml, which upstream's
   # workflow checks.
   MSRV_IMAGE: rust:1.71.1-bookworm@sha256:63beb8d7e6f2fdd69eb8c8df4dda596df844386dfaa2b16d4f09672f34b90cb8
-  CARGO_HOME: $CI_PROJECT_DIR/.cargo
-  CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
   RUST_BACKTRACE: "1"
-  TOOLS: $CI_PROJECT_DIR/.tools
-  # The git-intake release the schedule installs, with its x86_64-unknown-linux-musl archive's
-  # SHA-256.
-  GIT_INTAKE_VERSION: "0.5.1"
-  GIT_INTAKE_SHA256_X86_64_LINUX: b243b3051e11b6d859ca3b5ab87a91c3f734e7f46f69e7c5ba88411f8a8e5291
-
-default:
-  image: $RUST_IMAGE
-  tags:
-    - $LINUX_RUNNER
-  interruptible: true
-  retry:
-    max: 1
-    when:
-      - runner_system_failure
-      - runner_external_dependency_failure
-      - runner_interrupted
-      - stuck_pending_with_matching_runners
-      - stuck_pending_no_matching_runners
-      - no_updates_running
-      - no_updates_canceling
 
 .check:
+  extends: .cargo-cache
   stage: check
   needs: []
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-  # Each job downloads what its features and its Cargo need, so each keeps its own.
-  cache:
-    key:
-      files:
-        - Cargo.lock
-      prefix: $CI_JOB_NAME_SLUG
-    paths:
-      - .cargo/registry/index
-      - .cargo/registry/cache
-      - .cargo/git/db
-
-# Compiles through kache, which the runner configures by KACHE_CONFIG and
-# AWS_SHARED_CREDENTIALS_FILE; its local store lies outside the checkout and the runner's cache.
-# Stopping its daemon at the end, passed or failed, sends what is still queued, and its stats show
-# the hit rate in the log; neither fails the job, and each gives up after a minute. after_script
-# runs in a new shell, so it sets PATH again. A job that defines its own before_script or
-# after_script replaces these, so it takes them in with !reference [.kache, before_script] or
-# !reference [.kache, after_script].
-.kache:
-  variables:
-    RUSTC_WRAPPER: kache
-    CARGO_INCREMENTAL: "0"
-    KACHE_CACHE_DIR: $CI_BUILDS_DIR/kache
-  before_script:
-    - .gitlab/scripts/install-tools.sh "$TOOLS" kache
-    - export PATH="$TOOLS/bin:$PATH"
-    - cargo --version
-  after_script:
-    - export PATH="$TOOLS/bin:$PATH"
-    - timeout 60 kache stats || true
-    - timeout 60 kache daemon stop || true
 
 fmt:
   extends: .check
@@ -164,7 +88,8 @@ test-no-std:
     - cargo test --no-default-features --features hashbrown
 
 # The default members only: the fuzzers and the benchmarks need a newer Rust. RUSTUP_TOOLCHAIN
-# chooses the image's Rust over rust-toolchain.toml's.
+# chooses the image's Rust over rust-toolchain.toml's. The official image carries none of the
+# flow's tools, so the job installs them, kache among them.
 msrv:
   extends:
     - .check
@@ -172,6 +97,8 @@ msrv:
   image: $MSRV_IMAGE
   variables:
     RUSTUP_TOOLCHAIN: 1.71.1
+  before_script:
+    - !reference [.tools, before_script]
   script:
     - cargo build
     - cargo test
@@ -201,7 +128,6 @@ wasm:
     - .check
     - .kache
   before_script:
-    - !reference [.kache, before_script]
     - rustup target add wasm32-unknown-unknown
   script:
     - cargo build --package pulldown-cmark --target wasm32-unknown-unknown
@@ -210,8 +136,7 @@ wasm:
 deny:
   extends: .check
   script:
-    - .gitlab/scripts/install-tools.sh "$TOOLS" cargo-deny
-    - '"$TOOLS/bin/cargo-deny" --locked check bans licenses sources'
+    - cargo-deny --locked check bans licenses sources
 
 # The dependencies' advisories and yanked crates, as deny.toml sets them. A new advisory or yank
 # can fall on a version that upstream's Cargo.lock fixes, so it marks the job without stopping the
@@ -220,58 +145,4 @@ deny-advisories:
   extends: .check
   allow_failure: true
   script:
-    - .gitlab/scripts/install-tools.sh "$TOOLS" cargo-deny
-    - '"$TOOLS/bin/cargo-deny" --locked check advisories'
-
-# The pipeline's scripts: executable in git and shellcheck clean. And RUST_IMAGE carries the Rust
-# of rust-toolchain.toml, since with another one every job would download that one.
-ci-scripts:
-  extends: .check
-  cache: []
-  script:
-    - 'grep -qx "channel = \"$(echo "$RUST_IMAGE" | sed "s/^rust:\([^-]*\)-.*/\1/")\"" rust-toolchain.toml || { echo "RUST_IMAGE does not carry the Rust of rust-toolchain.toml" >&2; exit 1; }'
-    - |
-      plain=$(git ls-files -s -- '.gitlab/scripts/*.sh' | grep -v '^100755 ' || true)
-      [ -z "$plain" ] || { printf 'not executable in git (git update-index --chmod=+x):\n%s\n' "$plain" >&2; exit 1; }
-    - .gitlab/scripts/install-tools.sh "$TOOLS" shellcheck
-    - '"$TOOLS/bin/shellcheck" .gitlab/scripts/*.sh'
-
-# The schedule's job pushes and opens merge requests with GITLAB_TOKEN, the token of the group's
-# release bot, whose pushes start pipelines. The variable is scoped to the git-intake
-# environment, which only this job names.
-git-intake-sync:
-  stage: check
-  needs: []
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PROJECT_PATH == "sakiori-oss/pulldown-cmark"
-  interruptible: false
-  resource_group: git-intake-sync
-  environment:
-    name: git-intake
-    action: prepare
-  variables:
-    GIT_DEPTH: "0"
-  before_script:
-    - '[ -n "${GITLAB_TOKEN:-}" ] || { echo "GITLAB_TOKEN is not set; CUSTOM.md, Project settings, describes it" >&2; exit 1; }'
-    - .gitlab/scripts/install-tools.sh "$TOOLS" git-intake
-    - export PATH="$TOOLS/bin:$PATH"
-    - git config user.name Sakiori
-    - git config user.email oss@sakiori.app
-    - git remote set-url origin "$CI_PROJECT_URL.git"
-    # The runner's own git configuration, included from the clone's and from the
-    # global one, carries the job token: a rewrite of the server's URLs into ones
-    # with the token, and a credential helper. The job drops both and answers
-    # with GITLAB_TOKEN alone, to this server alone.
-    - export GIT_CONFIG_GLOBAL="$(mktemp)"
-    - git config --local --unset-all include.path || true
-    - git config --unset-all credential.helper || true
-    - git config --add "credential.$CI_SERVER_URL.helper" ''
-    - git config --add "credential.$CI_SERVER_URL.helper" '!f() { echo username=oauth2; echo "password=$GITLAB_TOKEN"; }; f'
-    - |
-      case "$(git remote get-url --push origin)" in
-        *@*) echo "git rewrites the push URL to carry credentials; it must reach the server without them" >&2; exit 1 ;;
-      esac
-      answer=$(printf 'url=%s\n\n' "$CI_PROJECT_URL.git" | GIT_TERMINAL_PROMPT=0 git credential fill | sed -n 's/^password=//p')
-      [ "$answer" = "$GITLAB_TOKEN" ] || { echo "git answers the server with a credential other than GITLAB_TOKEN" >&2; exit 1; }
-  script:
-    - git intake sync
+    - cargo-deny --locked check advisories
