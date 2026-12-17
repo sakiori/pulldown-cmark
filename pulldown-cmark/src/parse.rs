@@ -39,8 +39,10 @@ use crate::{
     firstpass::run_first_pass,
     linklabel::{scan_link_label_rest, FootnoteLabel, LinkLabel, ReferenceLabel},
     scanners::*,
+    source_refdefs::SourceRefDefs,
     strings::CowStr,
     tree::{Tree, TreeIndex},
+    utils::Either,
     Alignment, BlockQuoteKind, CodeBlockKind, ContainerKind, Event, HeadingLevel, LinkType,
     MetadataBlockKind, Options, Tag, TagEnd,
 };
@@ -345,6 +347,12 @@ impl<'input, CB: ParserCallbacks<'input>> Parser<'input, CB> {
     /// to the internal map of reference definitions.
     pub fn reference_definitions(&self) -> &RefDefs<'input> {
         &self.inner.allocs.refdefs
+    }
+
+    /// Returns every link reference definition of the document in source order, with
+    /// the source ranges of its destination and title.
+    pub fn source_reference_definitions(&self) -> &SourceRefDefs<'input> {
+        &self.inner.allocs.source_refdefs
     }
 
     /// Consumes the event iterator and produces an iterator that produces
@@ -955,7 +963,7 @@ impl<'input> ParserInner<'input> {
                                     // `None` if the destination came from a callback
                                     let def_spans = self.allocs.refdefs.get(&id);
                                     let def_spans = def_spans
-                                        .and_then(|def| self.allocs.refdefs.link_spans(def))
+                                        .and_then(|def| self.allocs.source_refdefs.link_spans(def))
                                         .cloned();
                                     let link_ix =
                                         self.allocs.allocate_link(def_link_type, url, title, id);
@@ -2557,7 +2565,8 @@ impl<'a> LinkDef<'a> {
 }
 
 /// Source ranges of the destination and title of a link, an image or a reference
-/// definition, as given by [`OffsetIter::link_spans`] and [`RefDefs::link_spans`].
+/// definition, as given by [`OffsetIter::link_spans`] and
+/// [`SourceRefDefs::link_spans`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LinkSpans {
@@ -2700,6 +2709,7 @@ pub(crate) struct Allocations<'a> {
     links: Vec<(LinkType, CowStr<'a>, CowStr<'a>, CowStr<'a>)>,
     /// Indexed like `links`; `None` where the destination is not in the source.
     link_spans: Vec<Option<LinkSpans>>,
+    pub source_refdefs: SourceRefDefs<'a>,
     cows: Vec<CowStr<'a>>,
     alignments: Vec<Vec<Alignment>>,
     headings: Vec<HeadingAttributes<'a>>,
@@ -2714,19 +2724,18 @@ pub(crate) struct HeadingAttributes<'a> {
 }
 
 /// Keeps track of the reference definitions defined in the document.
-#[derive(Clone, Default, Debug)]
-pub struct RefDefs<'input>(
-    pub(crate) HashMap<LinkLabel<'input>, LinkDef<'input>>,
-    /// Every definition in source order, including those whose label was already defined.
-    pub(crate) Vec<(LinkLabel<'input>, LinkDef<'input>)>,
-    /// The spans of every definition in source order, including those whose label was
-    /// already defined.
-    pub(crate) Vec<LinkSpans>,
-);
+#[derive(Clone, Debug)]
+pub enum RefDefs<'input> {
+    CaseSensitive(HashMap<LinkLabel<'input>, LinkDef<'input>>),
+    CaseInsensitive(HashMap<UniCase<LinkLabel<'input>>, LinkDef<'input>>),
+}
 
 /// Keeps track of the footnote definitions defined in the document.
-#[derive(Clone, Default, Debug)]
-pub struct FootnoteDefs<'input>(pub(crate) HashMap<FootnoteLabel<'input>, FootnoteDef>);
+#[derive(Clone, Debug)]
+pub enum FootnoteDefs<'input> {
+    CaseSensitive(HashMap<FootnoteLabel<'input>, FootnoteDef>),
+    CaseInsensitive(HashMap<UniCase<FootnoteLabel<'input>>, FootnoteDef>),
+}
 
 impl<'input, 'b, 's> RefDefs<'input>
 where
@@ -2734,41 +2743,32 @@ where
 {
     /// Performs a lookup on reference label using unicode case folding.
     pub fn get(&'s self, key: &'b str) -> Option<&'b LinkDef<'input>> {
-        self.0.get(&UniCase::new(CowStr::from_replace_nuls(key)))
+        match self {
+            RefDefs::CaseSensitive(map) => map.get(&CowStr::from_replace_nuls(key)),
+            RefDefs::CaseInsensitive(map) => map.get(&UniCase::new(CowStr::from_replace_nuls(key))),
+        }
     }
 
     /// Provides an iterator over all the document's reference definitions.
     pub fn iter(&'s self) -> impl Iterator<Item = (&'s str, &'s LinkDef<'input>)> {
-        self.0.iter().map(|(k, v)| (k.as_ref(), v))
+        match self {
+            RefDefs::CaseSensitive(map) => Either::Left(map.iter().map(|(k, v)| (k.as_ref(), v))),
+            RefDefs::CaseInsensitive(map) => {
+                Either::Right(map.iter().map(|(k, v)| (k.as_ref(), v)))
+            }
+        }
     }
 
-    /// Provides an iterator over every reference definition in the document, in source
-    /// order.
-    ///
-    /// Unlike [`iter`](Self::iter), this includes a definition whose label an earlier
-    /// definition already defined. Such a definition defines nothing, since links and
-    /// [`get`](Self::get) use the first one, but it is part of the source all the same.
-    pub fn iter_all(&'s self) -> impl Iterator<Item = (&'s str, &'s LinkDef<'input>)> {
-        self.1.iter().map(|(k, v)| (k.as_ref(), v))
-    }
-
-    /// Records a definition; the first definition of a label is the one that counts.
-    pub(crate) fn insert(&mut self, label: LinkLabel<'input>, def: LinkDef<'input>) {
-        self.1.push((label.clone(), def.clone()));
-        self.0.entry(label).or_insert(def);
-    }
-
-    /// Returns the source ranges of the destination and title of a definition of this
-    /// document, such as one returned by [`get`](Self::get).
-    pub fn link_spans(&'s self, def: &LinkDef<'_>) -> Option<&'s LinkSpans> {
-        // Definitions are disjoint and recorded in source order, so their destinations are
-        // sorted, and the first destination at or after the start of `def` is its own.
-        let ix = self
-            .2
-            .partition_point(|spans| spans.dest_span.start < def.span.start);
-        self.2
-            .get(ix)
-            .filter(|spans| spans.dest_span.end <= def.span.end)
+    /// Insert, if it doesn't exist, an entry.
+    pub fn insert_if_not_set(
+        &'_ mut self,
+        label: CowStr<'input>,
+        link_def: LinkDef<'input>,
+    ) -> &mut LinkDef<'input> {
+        match self {
+            RefDefs::CaseSensitive(map) => map.entry(label).or_insert(link_def),
+            RefDefs::CaseInsensitive(map) => map.entry(UniCase::new(label)).or_insert(link_def),
+        }
     }
 }
 
@@ -2778,22 +2778,47 @@ where
 {
     /// Performs a lookup on reference label using unicode case folding.
     pub fn contains(&'s self, key: &'b str) -> bool {
-        self.0
-            .contains_key(&UniCase::new(CowStr::from_replace_nuls(key)))
+        match self {
+            FootnoteDefs::CaseSensitive(map) => map.contains_key(&CowStr::from_replace_nuls(key)),
+            FootnoteDefs::CaseInsensitive(map) => {
+                map.contains_key(&UniCase::new(CowStr::from_replace_nuls(key)))
+            }
+        }
     }
     /// Performs a lookup on reference label using unicode case folding.
     pub fn get_mut(&'s mut self, key: CowStr<'input>) -> Option<&'s mut FootnoteDef> {
-        self.0.get_mut(&UniCase::new(key))
+        match self {
+            FootnoteDefs::CaseSensitive(map) => map.get_mut(&CowStr::from_replace_nuls(key)),
+            FootnoteDefs::CaseInsensitive(map) => {
+                map.get_mut(&UniCase::new(CowStr::from_replace_nuls(key)))
+            }
+        }
+    }
+    /// Insert, wrapping in UniCase if needed.
+    pub fn insert(&mut self, label: CowStr<'input>, def: FootnoteDef) {
+        match self {
+            FootnoteDefs::CaseSensitive(map) => map.insert(label, def),
+            FootnoteDefs::CaseInsensitive(map) => map.insert(UniCase::new(label), def),
+        };
     }
 }
 
 impl<'a> Allocations<'a> {
-    pub fn new() -> Self {
+    pub fn new(options: Options) -> Self {
         Self {
-            refdefs: RefDefs::default(),
-            footdefs: FootnoteDefs::default(),
+            refdefs: if options.contains(Options::CASE_SENSITIVE_REFDEF) {
+                RefDefs::CaseSensitive(Default::default())
+            } else {
+                RefDefs::CaseInsensitive(Default::default())
+            },
+            footdefs: if options.contains(Options::CASE_SENSITIVE_REFDEF) {
+                FootnoteDefs::CaseSensitive(Default::default())
+            } else {
+                FootnoteDefs::CaseInsensitive(Default::default())
+            },
             links: Vec::with_capacity(128),
             link_spans: Vec::new(),
+            source_refdefs: SourceRefDefs::default(),
             cows: Vec::new(),
             alignments: Vec::new(),
             headings: Vec::new(),
@@ -2973,6 +2998,12 @@ impl<'a, CB: ParserCallbacks<'a>> OffsetIter<'a, CB> {
     /// Returns a reference to the internal reference definition tracker.
     pub fn reference_definitions(&self) -> &RefDefs<'a> {
         self.parser.reference_definitions()
+    }
+
+    /// Returns every link reference definition of the document in source order, with
+    /// the source ranges of its destination and title.
+    pub fn source_reference_definitions(&self) -> &SourceRefDefs<'a> {
+        self.parser.source_reference_definitions()
     }
 
     /// Returns the source ranges of the destination and title of the innermost link or
@@ -3520,8 +3551,9 @@ mod test {
         let mut iter = Parser::new(doc).into_offset_iter();
         iter.by_ref().for_each(drop);
         let defs = iter.reference_definitions();
-        let all: Vec<_> = defs
-            .iter_all()
+        let all: Vec<_> = iter
+            .source_reference_definitions()
+            .iter()
             .map(|(label, def)| (label, &doc[def.span.clone()], def.dest.as_ref()))
             .collect();
         assert_eq!(
@@ -3656,10 +3688,11 @@ mod test {
         let mut iter = Parser::new(doc).into_offset_iter();
         iter.by_ref().for_each(drop);
         let defs = iter.reference_definitions();
+        let source_defs = iter.source_reference_definitions();
         let slices: Vec<_> = ["a", "b", "g"]
             .into_iter()
             .map(|label| {
-                let spans = defs.link_spans(defs.get(label).unwrap()).unwrap();
+                let spans = source_defs.link_spans(defs.get(label).unwrap()).unwrap();
                 (
                     &doc[spans.dest_span.clone()],
                     spans.title_span.clone().map(|title| &doc[title]),

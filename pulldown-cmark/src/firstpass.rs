@@ -4,8 +4,6 @@
 use alloc::{string::String, vec::Vec};
 use core::{cell::Cell, cmp::max, ops::Range};
 
-use unicase::UniCase;
-
 use crate::{
     cjk::{
         classify_preceding_cjk_friendly_sequence, is_cjk_character,
@@ -34,7 +32,7 @@ pub(crate) fn run_first_pass(text: &str, options: Options) -> (Tree<Item>, Alloc
         tree: Tree::with_capacity(start_capacity),
         begin_list_item: None,
         last_line_blank: false,
-        allocs: Allocations::new(),
+        allocs: Allocations::new(options),
         options,
         lookup_table,
         brace_context_next: 0,
@@ -472,8 +470,10 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             // A list ends before the definitions that follow it, as it ends before a
             // paragraph. Once it is closed, this is a no-op for the definitions after the first.
             self.finish_list(start_ix);
-            self.allocs.refdefs.insert(label, link_def);
-            self.allocs.refdefs.2.push(spans);
+            self.allocs
+                .source_refdefs
+                .push(label.clone(), link_def.clone(), spans);
+            self.allocs.refdefs.insert_if_not_set(label, link_def);
             let container_start = start_ix + line_start.bytes_scanned();
             let mut ix = container_start + bytecount;
             // Refdefs act as if they were contained within a paragraph, for purposes of lazy
@@ -2000,8 +2000,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         }
         self.allocs
             .footdefs
-            .0
-            .insert(UniCase::new(label.clone()), FootnoteDef { use_count: 0 });
+            .insert(label.clone(), FootnoteDef { use_count: 0 });
         self.tree.append(Item {
             start,
             end: 0, // will get set later
@@ -2056,7 +2055,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         }
         i += 1;
         let (bytecount, link_def, spans) = self.scan_refdef(start, start + i)?;
-        Some((bytecount + i, UniCase::new(label), link_def, spans))
+        Some((bytecount + i, label, link_def, spans))
     }
 
     /// Returns number of bytes and number of newlines

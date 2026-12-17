@@ -108,6 +108,7 @@ mod linklabel;
 mod parse;
 mod puncttable;
 mod scanners;
+mod source_refdefs;
 mod strings;
 mod tree;
 
@@ -118,6 +119,7 @@ pub use crate::{
         BrokenLink, BrokenLinkCallback, DefaultParserCallbacks, LinkDef, LinkSpans, OffsetIter,
         Parser, ParserCallbacks, RefDefs,
     },
+    source_refdefs::SourceRefDefs,
     strings::{CowStr, InlineStr},
     utils::*,
 };
@@ -798,6 +800,11 @@ bitflags::bitflags! {
         /// [CommonMark CJK-friendly amendments/extension](https://github.com/tats-u/markdown-cjk-friendly/blob/main/specification.md),
         /// enabling emphasis around CJK characters without surrounding whitespace.
         const ENABLE_CJK_FRIENDLY_EMPHASIS = 1 << 18;
+        /// Case-sensitive reference definitions.
+        ///
+        /// Disables case folding on resolving `[link][]` to `[Link]: https://example.com`,
+        /// and, if they're enabled, footnotes.
+        const CASE_SENSITIVE_REFDEF = 1 << 19;
         /// GitHub Flavored Markdown extended autolinks: `www.` addresses, `http://`,
         /// `https://` and `ftp://` URLs, and email addresses (also with a `mailto:` or
         /// `xmpp:` scheme) are links in running text, without the `<` and `>` of
@@ -821,7 +828,9 @@ bitflags::bitflags! {
         ///
         /// Not part of [`Options::ENABLE_GFM`], so documents parsed with that option
         /// keep their events.
-        const ENABLE_AUTOLINKS = 1 << 19;
+        ///
+        /// Its bit is the highest one, away from the bits upstream gives its options in order.
+        const ENABLE_AUTOLINKS = 1 << 31;
     }
 }
 

@@ -720,3 +720,15 @@ fn an_escaped_pipe_in_a_table_cell() {
         assert_eq!(read[..expected.len()], *expected, "{input:?}");
     }
 }
+
+#[test]
+fn the_option_shares_its_bit_with_no_other() {
+    // Upstream numbers its options in order, and a later one could take this bit.
+    let others = Options::all()
+        .iter_names()
+        .filter(|(name, _)| *name != "ENABLE_AUTOLINKS");
+    for (name, option) in others {
+        // `ENABLE_GFM` and the like may be unions of other options, never of this one.
+        assert!(!option.contains(Options::ENABLE_AUTOLINKS), "{name}");
+    }
+}

@@ -16,6 +16,16 @@ consumer depends on it by Git revision, a commit of `main`, which is never
 rewritten, so every revision a consumer took stays fetchable. The crates keep
 upstream's versions, which change only with upstream updates.
 
+A consumer that moves past the update to upstream's `a9dc6d9` changes how it reads
+link reference definitions as they are written. Upstream made `RefDefs` an enum of
+its two label maps, so the definitions in source order, repeated labels included, and
+the ranges of their destinations and titles are in the fork's `SourceRefDefs`, which
+`Parser::source_reference_definitions` and `OffsetIter::source_reference_definitions`
+return: `RefDefs::iter_all` became `SourceRefDefs::iter`, and `RefDefs::link_spans`
+became `SourceRefDefs::link_spans`. `Options::ENABLE_AUTOLINKS` keeps its name and
+moved to the highest bit, since upstream gave its own next option the bit it had, so
+a value of `Options::bits()` stored before that update names another option after it.
+
 The crate has no build script, and an update keeps it that way: a build script
 is built for the host, and its hash reaches the symbols of every crate that
 depends on it, so one source built for WebAssembly on two hosts would give two
