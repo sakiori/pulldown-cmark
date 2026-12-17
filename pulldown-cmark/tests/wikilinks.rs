@@ -190,3 +190,27 @@ fn wikilink_opened_inside_an_image() {
         ]
     );
 }
+
+#[test]
+fn wikilink_opened_inside_a_reference_image() {
+    // An image that a reference forms encloses the `[[` its text starts with, as an
+    // inline image does, so the `]]` after it closes no wikilink around it.
+    let input = "![[r]a][r][a]]]\n\n[r]: /u\n[a]: /v";
+    let links: Vec<_> = Parser::new_ext(input, Options::ENABLE_WIKILINKS)
+        .into_offset_iter()
+        .filter_map(|(event, range)| match event {
+            Event::Start(Tag::Link { link_type, .. } | Tag::Image { link_type, .. }) => {
+                Some((link_type, range))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        links,
+        [
+            (LinkType::Reference, 0..10),
+            (LinkType::Shortcut, 2..5),
+            (LinkType::Shortcut, 10..13),
+        ]
+    );
+}

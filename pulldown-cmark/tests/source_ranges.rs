@@ -204,15 +204,22 @@ fn link_ranges_past_a_block_quote_prefix() {
         assert_eq!(spans, [Some(expected)], "{doc:?}");
     }
 
-    let doc = ">[a]:\n>b";
-    let parser = Parser::new(doc);
-    let definitions = parser.source_reference_definitions();
-    let spans: Vec<_> = definitions
-        .iter()
-        .map(|(_, definition)| definitions.link_spans(definition).cloned())
-        .map(|spans| spans.map(|spans| (spans.dest_span, spans.title_span)))
-        .collect();
-    assert_eq!(spans, [Some((7..8, None))]);
+    // A definition goes on likewise before its destination and, past a tab as well, before
+    // its title.
+    for (doc, dest, title) in [
+        (">[a]:\n>b", 7..8, None),
+        (">[a]: b\n>\t\"t\"", 6..7, Some(11..12)),
+        ("[a]: b\t\"t\"", 5..6, Some(8..9)),
+    ] {
+        let parser = Parser::new(doc);
+        let definitions = parser.source_reference_definitions();
+        let spans: Vec<_> = definitions
+            .iter()
+            .map(|(_, definition)| definitions.link_spans(definition).cloned())
+            .map(|spans| spans.map(|spans| (spans.dest_span, spans.title_span)))
+            .collect();
+        assert_eq!(spans, [Some((dest, title))], "{doc:?}");
+    }
 }
 
 #[test]

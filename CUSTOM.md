@@ -74,6 +74,25 @@ parser's private state is a child module of `parse`, in
   `set_dest`. In `firstpass.rs`, `parse_block` calls `push_source_refdef`
   before upstream's `refdefs.insert_if_not_set`. `lib.rs` exports the two types
   in a `pub use` line of its own.
+- **What the fork adds to wikilinks** is in
+  `pulldown-cmark/src/parse/wikilinks.rs`: which brackets a wikilink closes, a
+  display text that starts inside a code span, an autolink or inline HTML, and
+  a target before an escaped pipe in a table cell. Upstream's `parse.rs` calls
+  the file in five places: `handle_wikilink` calls `wikilink_target`,
+  `wikilink_text_start` and `close_links_in`, and its parameter `prev` is
+  `mut` for the second of them; `handle_inline_pass1` calls
+  `close_wikilinks_in` in the two places where it has formed a link or an
+  image, inline and by reference.
+- **What the fork adds to tables** is in
+  `pulldown-cmark/src/parse/gfm_tables.rs`: an escaped pipe in a cell inside an
+  autolink or inline HTML, and a delimiter row that starts with a list-item
+  marker, which is a list item. Upstream's files call the file in three
+  places: in `parse.rs`, `handle_inline_pass1` calls `cell_autolink_text`
+  after it has made the text of a `<...>` autolink and `cell_html` on inline
+  HTML; in `scanners.rs`, `scan_table_head` calls `starts_list_item`. Two
+  parts of the escaped pipe stay inside upstream's code: the `is_in_table`
+  parameter of `scan_autolink` and `scan_email`, and the guard of the `b'<'`
+  arm of `parse_line` in `firstpass.rs`.
 
 The other downstream changes still sit inside upstream's files: in functions of
 `pulldown-cmark/src/firstpass.rs`, `parse.rs` and `scanners.rs`, in `main.rs`
@@ -87,7 +106,7 @@ upstream's code:
 - A child module of `parse` uses the parser's private state, so it stops
   compiling when upstream renames or reshapes that state, and the update that
   brings the change fixes the fork's file.
-- Two dependences fail without an error, and only the tests catch them. In
+- Some dependences fail without an error, and only the tests catch them. In
   `gfm_autolinks.rs`, `split_email_local_part` relies on the delimiter items
   before an address having consecutive tree indices, and `handle_email_autolinks`
   relies on the parser running inline parsing again when it enters a link or an
@@ -95,8 +114,17 @@ upstream's code:
   `link_spans.rs` repeats how upstream's `scan_inline_link` and `scan_refdef`
   skip the space and the container prefixes between the parts of a link; when
   upstream changes those steps, the ranges follow them only once the file does.
-  A build with debug assertions, as the tests are, stops where the repeated
-  steps do not end where upstream's parse ended.
+  Where the repeated steps do not end where upstream's parse ended, a build
+  with debug assertions panics, a consumer's debug build included; a release
+  build gives the link no ranges and leaves the definition out of the list.
+  In `wikilinks.rs`, `close_links_in` and `close_wikilinks_in` rely on the
+  openers of the link stack and of the wikilink stack lying in the order of
+  their tree indices, and `wikilink_target` and `wikilink_text_start` on
+  upstream finding a wikilink's pipe in the raw text of the line, before
+  code spans, autolinks and a cell's escapes are read. In `gfm_tables.rs`,
+  `cell_autolink_text` relies on upstream making the text of a `<...>`
+  autolink as one item over the address, and `starts_list_item` on being
+  given the row past its indentation.
 - A call at the end of a list that upstream appends to conflicts when upstream
   appends there: `marker_bytes` comes after the last option in `special_bytes`
   and in `compute_lookup`.

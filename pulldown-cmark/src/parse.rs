@@ -48,7 +48,9 @@ use crate::{
 
 // The downstream fork's own files, which CUSTOM.md lists.
 pub(crate) mod gfm_autolinks;
+pub(crate) mod gfm_tables;
 pub(crate) mod link_spans;
+mod wikilinks;
 
 // Allowing arbitrary depth nested parentheses inside link destinations
 // can create denial of service vulnerabilities if we're not careful.
@@ -489,8 +491,14 @@ impl<'input> ParserInner<'input> {
 
                     if let Some((ix, uri, link_type)) = autolink {
                         let node = scan_nodes_to_ix(&self.tree, next, ix);
-                        let (uri, text_node) =
-                            self.make_autolink_text(uri, self.tree[cur_ix].item.start + 1, ix - 1);
+                        let text_node = self.tree.create_node(Item {
+                            start: self.tree[cur_ix].item.start + 1,
+                            end: ix - 1,
+                            body: ItemBody::Text {
+                                backslash_escaped: false,
+                            },
+                        });
+                        let (uri, text_node) = self.cell_autolink_text(uri, text_node);
                         let link_ix =
                             self.allocs
                                 .allocate_link(link_type, uri, "".into(), "".into());
@@ -512,13 +520,7 @@ impl<'input> ParserInner<'input> {
                         });
                         if let Some((html, ix)) = inline_html {
                             let node = scan_nodes_to_ix(&self.tree, next, ix);
-                            // Tables are parsed as-if `\|` were changed to `|` in a discrete
-                            // pass, which the event's text shows and its range does not.
-                            let html = if self.tree.is_in_table() && html.contains("\\|") {
-                                html.replace("\\|", "|").into()
-                            } else {
-                                html
-                            };
+                            let html = self.cell_html(html);
                             self.tree[cur_ix].item.body = match html {
                                 // unchanged: rendered straight from the input
                                 CowStr::Borrowed(_) => ItemBody::InlineHtml,
@@ -1020,13 +1022,7 @@ impl<'input> ParserInner<'input> {
                 end_ix - start_ix,
             ) {
                 Some((rest, wikitext)) => {
-                    // Tables are parsed as-if `\|` were changed to `|` in a discrete pass,
-                    // so a pipe in a cell is escaped and its backslash is not in the target.
-                    let wikitext = if self.tree.is_in_table() {
-                        wikitext.strip_suffix('\\').unwrap_or(wikitext)
-                    } else {
-                        wikitext
-                    };
+                    let wikitext = self.wikilink_target(wikitext);
                     // bail early if the wikiname would be empty
                     if wikitext.is_empty() {
                         return None;
@@ -1048,22 +1044,10 @@ impl<'input> ParserInner<'input> {
                     } else {
                         let body_node = scan_nodes_to_ix(&self.tree, Some(body_node), rest);
                         if let Some(body_node) = body_node {
-                            // The pipe is found in the raw text, so it can be
-                            // inside a code span, an autolink or inline HTML;
-                            // only its text after the pipe is displayed then.
-                            let item = &mut self.tree[body_node].item;
-                            if item.start < rest && !matches!(item.body, ItemBody::Text { .. }) {
-                                self.tree[body_node].child = None;
-                                let last = self.make_raw_text(body_node, rest);
-                                if prev == Some(body_node) {
-                                    prev = Some(last);
-                                }
-                            }
+                            let rest = self.wikilink_text_start(body_node, rest, &mut prev);
                             // break node so passes can actually format
-                            // the display text; one that starts after the pipe, past
-                            // the backslash of an escape, already starts there
-                            let item = &mut self.tree[body_node].item;
-                            item.start = item.start.max(rest);
+                            // the display text
+                            self.tree[body_node].item.start = rest;
 
                             Some((true, body_node, wikitext))
                         } else {
@@ -1119,17 +1103,7 @@ impl<'input> ParserInner<'input> {
                 // leaves image openers alone, so drop the enclosing `![[` too,
                 // or each of them would rescan this body as its own target.
                 self.wikilink_stack.clear();
-                // The first `]` popped one opener; the wikilink's own and any
-                // unclosed ones inside it are closed too, or a later `]` would
-                // match them as if they were still open.
-                while self
-                    .link_stack
-                    .inner
-                    .last()
-                    .is_some_and(|el| el.node >= tos.node)
-                {
-                    self.link_stack.pop();
-                }
+                self.close_links_in(tos.node);
                 return Some(tos.node);
             }
         }
@@ -1146,103 +1120,6 @@ impl<'input> ParserInner<'input> {
             Some((ix, ReferenceLabel::Footnote(label)))
                 if start + ix == end && self.allocs.footdefs.contains(&label)
         )
-    }
-
-    /// Makes the raw text of `node` from `start` on into text items. In a table they go
-    /// around the backslash of each `\|`, which it reads as `|` in a discrete pass.
-    /// Returns the last item.
-    fn make_raw_text(&mut self, node: TreeIndex, start: usize) -> TreeIndex {
-        let text = self.text;
-        let in_table = self.tree.is_in_table();
-        let end = self.tree[node].item.end;
-        let next = self.tree[node].next;
-        let (mut cur, mut piece_start) = (node, start);
-        loop {
-            let backslash = in_table
-                .then(|| text[piece_start..end].find("\\|"))
-                .flatten()
-                .map(|offset| piece_start + offset);
-            if backslash == Some(piece_start) {
-                piece_start += 1;
-                continue;
-            }
-            let piece_end = backslash.unwrap_or(end);
-            let piece = &text[piece_start..piece_end];
-            self.tree[cur].item.start = piece_start;
-            self.tree[cur].item.end = piece_end;
-            self.tree[cur].item.body = if piece.contains('\0') {
-                ItemBody::SynthesizeText(self.allocs.allocate_cow(CowStr::from_replace_nuls(piece)))
-            } else {
-                ItemBody::Text {
-                    backslash_escaped: false,
-                }
-            };
-            let Some(backslash) = backslash else {
-                return cur;
-            };
-            let rest = self.tree.create_node(Item {
-                start: backslash + 1,
-                end,
-                body: ItemBody::Text {
-                    backslash_escaped: false,
-                },
-            });
-            self.tree[cur].next = Some(rest);
-            self.tree[rest].next = next;
-            cur = rest;
-            piece_start = backslash + 1;
-        }
-    }
-
-    /// Makes the text of an autolink over `start..end`, returned with its destination.
-    /// Tables are parsed as-if `\|` were changed to `|` in a discrete pass, so the
-    /// backslash of a cell's `\|` lies in the link's range but in neither of these.
-    fn make_autolink_text(
-        &mut self,
-        dest_url: CowStr<'input>,
-        start: usize,
-        end: usize,
-    ) -> (CowStr<'input>, TreeIndex) {
-        let in_table = self.tree.is_in_table();
-        let dest_url = if in_table && dest_url.contains("\\|") {
-            dest_url.replace("\\|", "|").into()
-        } else {
-            dest_url
-        };
-        let text = self.text;
-        let (mut first, mut last) = (None, None);
-        let mut piece_start = start;
-        while piece_start < end {
-            let backslash = in_table
-                .then(|| text[piece_start..end].find("\\|"))
-                .flatten()
-                .map(|offset| piece_start + offset);
-            let piece_end = backslash.unwrap_or(end);
-            if piece_start < piece_end {
-                let piece = &text[piece_start..piece_end];
-                let body = if piece.contains('\0') {
-                    ItemBody::SynthesizeText(
-                        self.allocs.allocate_cow(CowStr::from_replace_nuls(piece)),
-                    )
-                } else {
-                    ItemBody::Text {
-                        backslash_escaped: false,
-                    }
-                };
-                let node = self.tree.create_node(Item {
-                    start: piece_start,
-                    end: piece_end,
-                    body,
-                });
-                match last {
-                    Some(last) => self.tree[last].next = Some(node),
-                    None => first = Some(node),
-                }
-                last = Some(node);
-            }
-            piece_start = backslash.map_or(end, |backslash| backslash + 1);
-        }
-        (dest_url, first.unwrap())
     }
 
     fn handle_emphasis_and_hard_break(&mut self) {
@@ -1436,20 +1313,6 @@ impl<'input> ParserInner<'input> {
     fn disable_all_links(&mut self) {
         self.link_stack.disable_all_links();
         self.wikilink_stack.disable_all_links();
-    }
-
-    /// Drops the wikilink openers from `node` on, which a link or image opened at
-    /// `node` encloses: a `]]` after it can't close a wikilink inside it. (Forming
-    /// a link disables the other wikilink openers, but not those of embeds.)
-    fn close_wikilinks_in(&mut self, node: TreeIndex) {
-        while self
-            .wikilink_stack
-            .inner
-            .last()
-            .is_some_and(|el| el.node >= node)
-        {
-            self.wikilink_stack.pop();
-        }
     }
 
     /// Returns next byte index, url and title.
