@@ -92,7 +92,17 @@ parser's private state is a child module of `parse`, in
   HTML; in `scanners.rs`, `scan_table_head` calls `starts_list_item`. Two
   parts of the escaped pipe stay inside upstream's code: the `is_in_table`
   parameter of `scan_autolink` and `scan_email`, and the guard of the `b'<'`
-  arm of `parse_line` in `firstpass.rs`.
+  arm of `parse_line` in `firstpass.rs`. The file depends on
+  `gfm_autolinks.rs`: `cell_autolink_text` calls its `make_autolink_text`.
+- **Tilde runs as cmark-gfm reads them** are in
+  `pulldown-cmark/src/parse/gfm_tildes.rs`: how a run of tildes flanks, and
+  which earlier run it pairs with. Upstream's files call the file in three
+  places: in `firstpass.rs`, `delim_run_can_open` and `delim_run_can_close`
+  each return what `can_open` and `can_close` decide, before upstream's own
+  rules for tildes, which still read them when subscripts or CJK-friendly
+  emphasis are on; in `parse.rs`, `handle_emphasis_and_hard_break` finds the
+  opener of a closing run with `find_delim_match`, where upstream calls
+  `find_match`.
 
 The other downstream changes still sit inside upstream's files: in functions of
 `pulldown-cmark/src/firstpass.rs`, `parse.rs` and `scanners.rs`, in `main.rs`
@@ -124,7 +134,12 @@ upstream's code:
   code spans, autolinks and a cell's escapes are read. In `gfm_tables.rs`,
   `cell_autolink_text` relies on upstream making the text of a `<...>`
   autolink as one item over the address, and `starts_list_item` on being
-  given the row past its indentation.
+  given the row past its indentation. In `gfm_tildes.rs`, `can_open` and
+  `can_close` decide only what upstream's checks before their calls left
+  open, the ends of the text, table cells and CJK-friendly emphasis, so a rule
+  for tildes that upstream adds above the calls is read first; and
+  `find_tilde_match` relies on the lower bounds of the inline stack meaning
+  what they mean to upstream's `find_match`.
 - A call at the end of a list that upstream appends to conflicts when upstream
   appends there: `marker_bytes` comes after the last option in `special_bytes`
   and in `compute_lookup`.

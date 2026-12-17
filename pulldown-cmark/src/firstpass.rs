@@ -4,7 +4,7 @@
 use alloc::{string::String, vec::Vec};
 use core::{cell::Cell, cmp::max, ops::Range};
 
-use crate::parse::gfm_autolinks;
+use crate::parse::{gfm_autolinks, gfm_tildes};
 use crate::{
     cjk::{
         classify_preceding_cjk_friendly_sequence, is_cjk_character,
@@ -2631,7 +2631,10 @@ fn delim_run_can_open(
         )
         .can_open;
     }
-    // `*`, `~`, and `^` can be intraword, `_` cannot
+    if let Some(can_open) = gfm_tildes::can_open(delim, prev_char, next_char, options) {
+        return can_open;
+    }
+    // `*`, `~~`, and `^` can be intraword, `~` can only be interword if it's subscript, `_` cannot
     if delim == b'*' && !is_punctuation(next_char) {
         return true;
     }
@@ -2639,17 +2642,16 @@ fn delim_run_can_open(
     if delim == b'^' {
         return true;
     }
-    // `~~` flanks as `*`, as in GFM, unless a dialect that reads it otherwise is on.
-    if delim == b'~'
-        && run_len > 1
-        && options.intersects(Options::ENABLE_SUBSCRIPT | Options::ENABLE_CJK_FRIENDLY_EMPHASIS)
-    {
+    if delim == b'~' && run_len > 1 {
         return true;
     }
     if delim == b'=' && run_len == 2 {
         return true;
     }
-    if delim == b'~' && !is_punctuation(next_char) {
+    if delim == b'~'
+        && (run_len > 1 || options.contains(Options::ENABLE_SUBSCRIPT))
+        && !is_punctuation(next_char)
+    {
         return true;
     }
 
@@ -2700,8 +2702,11 @@ fn delim_run_can_close(
         )
         .can_close;
     }
-    // `*`, `~`, and `^` can be intraword, `_` cannot
-    if (delim == b'*' || delim == b'~' || (delim == b'=' && run_len == 2))
+    if let Some(can_close) = gfm_tildes::can_close(delim, prev_char, next_char, options) {
+        return can_close;
+    }
+    // `*`, `~~`, and `^` can be intraword, `~` can only be interword if it's subscript, `_` cannot
+    if (delim == b'*' || (delim == b'~' && run_len > 1) || (delim == b'=' && run_len == 2))
         && !is_punctuation(prev_char)
     {
         return true;
@@ -2709,10 +2714,7 @@ fn delim_run_can_close(
     if delim == b'^' && !is_punctuation(prev_char) {
         return true;
     }
-    if delim == b'~'
-        && (options.contains(Options::ENABLE_SUBSCRIPT)
-            || (run_len > 1 && options.contains(Options::ENABLE_CJK_FRIENDLY_EMPHASIS)))
-    {
+    if delim == b'~' && (run_len > 1 || options.contains(Options::ENABLE_SUBSCRIPT)) {
         return true;
     }
 

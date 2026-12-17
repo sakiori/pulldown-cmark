@@ -2,7 +2,8 @@
 //! the downstream fork's own. Upstream's code reaches it at these points: the first pass
 //! stops at [`marker_bytes`] and calls [`append_marker`] there, and the inline pass calls
 //! `autolink_content` once for a block, `handle_extended_autolink` at each marker and
-//! `handle_email_autolinks` after emphasis.
+//! `handle_email_autolinks` after emphasis. `gfm_tables.rs`, another file of the fork's,
+//! calls `make_autolink_text`.
 
 use alloc::{string::String, vec::Vec};
 
@@ -349,6 +350,58 @@ impl<'input> ParserInner<'input> {
         self.tree[cur_ix].item.end = end;
         self.tree[cur_ix].child = Some(text_node);
         self.tree[cur_ix].next = node_after;
+    }
+
+    /// Makes the text of an autolink over `start..end`, returned with its destination.
+    /// Tables are parsed as-if `\|` were changed to `|` in a discrete pass, so the
+    /// backslash of a cell's `\|` lies in the link's range but in neither of these.
+    /// `gfm_tables.rs` calls it too, for a `<...>` autolink with an escaped pipe in a cell.
+    pub(super) fn make_autolink_text(
+        &mut self,
+        dest_url: CowStr<'input>,
+        start: usize,
+        end: usize,
+    ) -> (CowStr<'input>, TreeIndex) {
+        let in_table = self.tree.is_in_table();
+        let dest_url = if in_table && dest_url.contains("\\|") {
+            dest_url.replace("\\|", "|").into()
+        } else {
+            dest_url
+        };
+        let text = self.text;
+        let (mut first, mut last) = (None, None);
+        let mut piece_start = start;
+        while piece_start < end {
+            let backslash = in_table
+                .then(|| text[piece_start..end].find("\\|"))
+                .flatten()
+                .map(|offset| piece_start + offset);
+            let piece_end = backslash.unwrap_or(end);
+            if piece_start < piece_end {
+                let piece = &text[piece_start..piece_end];
+                let body = if piece.contains('\0') {
+                    ItemBody::SynthesizeText(
+                        self.allocs.allocate_cow(CowStr::from_replace_nuls(piece)),
+                    )
+                } else {
+                    ItemBody::Text {
+                        backslash_escaped: false,
+                    }
+                };
+                let node = self.tree.create_node(Item {
+                    start: piece_start,
+                    end: piece_end,
+                    body,
+                });
+                match last {
+                    Some(last) => self.tree[last].next = Some(node),
+                    None => first = Some(node),
+                }
+                last = Some(node);
+            }
+            piece_start = backslash.map_or(end, |backslash| backslash + 1);
+        }
+        (dest_url, first.unwrap())
     }
 }
 
