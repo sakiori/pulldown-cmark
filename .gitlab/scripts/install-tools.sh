@@ -3,7 +3,7 @@
 # fallback. Host: x86_64 Linux, the group's Linux runners.
 #
 # usage: .gitlab/scripts/install-tools.sh <dir> <tool>...
-#   tools: shellcheck, git-intake
+#   tools: shellcheck, git-intake, kache
 set -eu
 
 dir=${1:?usage: install-tools.sh <dir> <tool>...}
@@ -40,6 +40,15 @@ for tool in "$@"; do
       sum=${GIT_INTAKE_SHA256_X86_64_LINUX:?GIT_INTAKE_SHA256_X86_64_LINUX is not set}
       name="git-intake-v$version-x86_64-unknown-linux-musl.tar.gz"
       unpack "https://gitlab.com/sakiori-oss/git-intake/-/releases/v$version/downloads/binaries/$name" "$sum" git-intake
+      ;;
+    kache)
+      # The compile cache the group's Linux runners configure: the client and the engine it
+      # starts, from one release.
+      version=2.5.1
+      fetch "https://github.com/kunobi-ninja/kache/releases/download/v$version/kache-x86_64-unknown-linux-musl.tar.gz" \
+        af8c4f205bde66cf650efd35d9d912f9d631e3a19cbe410850600186cb9d00f1 "$dir/download"
+      tar -xf "$dir/download" -C "$dir/bin" kache kache-engine
+      rm "$dir/download"
       ;;
     *)
       echo "unknown tool: $tool" >&2

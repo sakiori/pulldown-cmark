@@ -14,6 +14,13 @@
 # every other pipeline, the other merge request pipelines among them, on the unprotected one tagged
 # linux-check. Tools are pinned by version and SHA-256 in .gitlab/scripts/install-tools.sh, images
 # by digest.
+#
+# The jobs that compile Rust compile through kache, the compile cache that the group's Linux runners
+# configure for every job; the runner's cache keeps only Cargo's downloads. Merge request pipelines
+# read and write one cache that the merge requests of all the group's projects share. They also
+# read the group's protected cache, which only jobs of protected refs write; in this project nothing
+# writes it, since the one protected pipeline, the schedule on main, runs git-intake-sync alone and
+# compiles nothing.
 
 workflow:
   rules:
@@ -82,8 +89,7 @@ default:
   needs: []
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-  before_script:
-    - cargo --version
+  # Each job downloads what its features and its Cargo need, so each keeps its own.
   cache:
     key:
       files:
@@ -93,7 +99,27 @@ default:
       - .cargo/registry/index
       - .cargo/registry/cache
       - .cargo/git/db
-      - target/
+
+# Compiles through kache, which the runner configures by KACHE_CONFIG and
+# AWS_SHARED_CREDENTIALS_FILE; its local store lies outside the checkout and the runner's cache.
+# Stopping its daemon at the end, passed or failed, sends what is still queued, and its stats show
+# the hit rate in the log; neither fails the job, and each gives up after a minute. after_script
+# runs in a new shell, so it sets PATH again. A job that defines its own before_script or
+# after_script replaces these, so it takes them in with !reference [.kache, before_script] or
+# !reference [.kache, after_script].
+.kache:
+  variables:
+    RUSTC_WRAPPER: kache
+    CARGO_INCREMENTAL: "0"
+    KACHE_CACHE_DIR: $CI_BUILDS_DIR/kache
+  before_script:
+    - .gitlab/scripts/install-tools.sh "$TOOLS" kache
+    - export PATH="$TOOLS/bin:$PATH"
+    - cargo --version
+  after_script:
+    - export PATH="$TOOLS/bin:$PATH"
+    - timeout 60 kache stats || true
+    - timeout 60 kache daemon stop || true
 
 fmt:
   extends: .check
@@ -106,32 +132,42 @@ fmt:
 # The workspace holds upstream's fuzz crate, whose mozjs-sys build script downloads a prebuilt
 # SpiderMonkey from servo/mozjs's GitHub releases; without one for the target it builds it.
 test:
-  extends: .check
+  extends:
+    - .check
+    - .kache
   script:
     - cargo build --workspace
     - cargo test --workspace
 
 # Where upstream's build script regenerates the suite, the fork runs it as an example (CUSTOM.md).
 test-simd-gen-tests:
-  extends: .check
+  extends:
+    - .check
+    - .kache
   script:
     - (cd pulldown-cmark && cargo run --example gen-tests --features gen-tests)
     - git -c safe.directory='*' diff --exit-code -- pulldown-cmark/tests/suite
     - cargo test --features=simd,gen-tests
 
 test-serde:
-  extends: .check
+  extends:
+    - .check
+    - .kache
   script:
     - cargo test --features=serde
 
 test-no-std:
-  extends: .check
+  extends:
+    - .check
+    - .kache
   script:
     - cargo test --no-default-features --features hashbrown
 
 # The default members only: the fuzzers and the benchmarks need a newer Rust.
 msrv:
-  extends: .check
+  extends:
+    - .check
+    - .kache
   image: $MSRV_IMAGE
   script:
     - cargo build
@@ -142,20 +178,27 @@ msrv:
 
 # Patterns that once made parsing superlinear must stay linear.
 dos-regressions:
-  extends: .check
+  extends:
+    - .check
+    - .kache
   script:
     - cd dos-fuzzer
     - cargo run --release -- --regressions
 
 bench:
-  extends: .check
+  extends:
+    - .check
+    - .kache
   script:
     - cd bench
     - cargo check --benches
 
 wasm:
-  extends: .check
+  extends:
+    - .check
+    - .kache
   before_script:
+    - !reference [.kache, before_script]
     - rustup target add wasm32-unknown-unknown
   script:
     - cargo build --package pulldown-cmark --target wasm32-unknown-unknown
@@ -163,7 +206,6 @@ wasm:
 # The pipeline's scripts: executable in git and shellcheck clean.
 ci-scripts:
   extends: .check
-  before_script: []
   cache: []
   script:
     - |
