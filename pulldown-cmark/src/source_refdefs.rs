@@ -17,22 +17,17 @@ use crate::{
 /// [`RefDefs::get`](crate::RefDefs::get) use the first one, but it is part of the source
 /// all the same.
 #[derive(Clone, Debug, Default)]
-pub struct SourceRefDefs<'input> {
-    defs: Vec<(CowStr<'input>, LinkDef<'input>)>,
-    /// Indexed like `defs`.
-    spans: Vec<LinkSpans>,
-}
+pub struct SourceRefDefs<'input>(Vec<(CowStr<'input>, LinkDef<'input>, LinkSpans)>);
 
 impl<'input> SourceRefDefs<'input> {
     pub(crate) fn push(&mut self, label: CowStr<'input>, def: LinkDef<'input>, spans: LinkSpans) {
-        self.defs.push((label, def));
-        self.spans.push(spans);
+        self.0.push((label, def, spans));
     }
 
     /// Provides an iterator over every definition, in source order, as its label and
     /// what it defines.
     pub fn iter<'s>(&'s self) -> impl Iterator<Item = (&'s str, &'s LinkDef<'input>)> {
-        self.defs.iter().map(|(label, def)| (label.as_ref(), def))
+        self.0.iter().map(|(label, def, _)| (label.as_ref(), def))
     }
 
     /// Returns the source ranges of the destination and title of a definition of this
@@ -42,10 +37,11 @@ impl<'input> SourceRefDefs<'input> {
         // Definitions are disjoint and recorded in source order, so their destinations are
         // sorted, and the first destination at or after the start of `def` is its own.
         let ix = self
-            .spans
-            .partition_point(|spans| spans.dest_span.start < def.span.start);
-        self.spans
+            .0
+            .partition_point(|(_, _, spans)| spans.dest_span.start < def.span.start);
+        self.0
             .get(ix)
+            .map(|(_, _, spans)| spans)
             .filter(|spans| spans.dest_span.end <= def.span.end)
     }
 }

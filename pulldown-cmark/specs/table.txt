@@ -771,29 +771,6 @@ moo | moo
 </ol>
 ````````````````````````````````
 
-A list item interrupts a header row with pipes on both ends the same way.
-Without a space after the `-` the line is a delimiter row.
-
-```````````````````````````````` example
-| a | b |
-- | - |
-.
-<p>| a | b |</p>
-<ul>
-<li>| - |</li>
-</ul>
-````````````````````````````````
-
-```````````````````````````````` example
-a | b
--| -
-x | yy
-.
-<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody>
-<tr><td>x</td><td>yy</td></tr>
-</tbody></table>
-````````````````````````````````
-
 Left alignemnt. A combination of ways to write the table with varying whitespace layouts and `:-` marker sizes.
 
 ```````````````````````````````` example

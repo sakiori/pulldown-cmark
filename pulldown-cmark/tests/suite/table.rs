@@ -634,35 +634,7 @@ moo | moo
 }
 
 #[test]
-fn table_test_0029_l777() {
-    let original = r##"| a | b |
-- | - |
-"##;
-    let expected = r##"<p>| a | b |</p>
-<ul>
-<li>| - |</li>
-</ul>
-"##;
-
-    test_markdown_html(original, expected, "ENABLE_TABLES");
-}
-
-#[test]
-fn table_test_0030_l787() {
-    let original = r##"a | b
--| -
-x | yy
-"##;
-    let expected = r##"<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody>
-<tr><td>x</td><td>yy</td></tr>
-</tbody></table>
-"##;
-
-    test_markdown_html(original, expected, "ENABLE_TABLES");
-}
-
-#[test]
-fn table_test_0031_l799() {
+fn table_test_0029_l776() {
     let original = r##"Left | alignemnt
 :----|----------
 A    | A
@@ -809,7 +781,7 @@ S       | S          |
 }
 
 #[test]
-fn table_test_0032_l944() {
+fn table_test_0030_l921() {
     let original = r##"Right | alignemnt
 -----:|----------
 A    | A
@@ -956,7 +928,7 @@ S       | S          |
 }
 
 #[test]
-fn table_test_0033_l1089() {
+fn table_test_0031_l1066() {
     let original = r##"Center | alignemnt
 :-----:|----------
 A    | A
@@ -1103,7 +1075,7 @@ S       | S          |
 }
 
 #[test]
-fn table_test_0034_l1234() {
+fn table_test_0032_l1211() {
     let original = r##"|a|
 -
 |a|

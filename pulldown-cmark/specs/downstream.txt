@@ -1,0 +1,63 @@
+Run this with `cargo test --features gen-tests suite::downstream`
+
+# Downstream examples
+
+Examples the downstream fork adds to upstream's, kept in a file of their own so that
+upstream's spec files change only where the fork reads one of upstream's examples
+otherwise. Each example names the parser options it needs.
+
+## A delimiter row that starts a list item
+
+A `-` followed by a space starts a list item, which interrupts the paragraph before
+the line could be a delimiter row, as `table.txt` shows for a row without outer pipes.
+
+A list item interrupts a header row with pipes on both ends the same way.
+Without a space after the `-` the line is a delimiter row.
+
+```````````````````````````````` example ENABLE_TABLES
+| a | b |
+- | - |
+.
+<p>| a | b |</p>
+<ul>
+<li>| - |</li>
+</ul>
+````````````````````````````````
+
+```````````````````````````````` example ENABLE_TABLES
+a | b
+-| -
+x | yy
+.
+<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody>
+<tr><td>x</td><td>yy</td></tr>
+</tbody></table>
+````````````````````````````````
+
+A tab after the `-` starts a list item as a space does.
+
+```````````````````````````````` example ENABLE_TABLES
+a | b
+-→| -
+.
+<p>a | b</p>
+<ul>
+<li>| -</li>
+</ul>
+````````````````````````````````
+
+## A wikilink's escaped pipe in a table cell
+
+A backslash before the pipe of a wikilink is part of its target, except in a table
+cell, because a table reads `\|` as `|` before it reads the cell's inlines. The escaped pipe of a cell is the wikilink's separator, as on
+Obsidian, where it is how a wikilink with display text is written in a table:
+
+```````````````````````````````` example ENABLE_TABLES | ENABLE_WIKILINKS
+| [[first\|second]] |
+|---|
+| [[third\|fourth]] |
+.
+<table><thead><tr><th><a href="first">second</a></th></tr></thead><tbody>
+<tr><td><a href="third">fourth</a></td></tr>
+</tbody></table>
+````````````````````````````````

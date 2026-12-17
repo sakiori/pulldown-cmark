@@ -25,6 +25,10 @@ return: `RefDefs::iter_all` became `SourceRefDefs::iter`, and `RefDefs::link_spa
 became `SourceRefDefs::link_spans`. `Options::ENABLE_AUTOLINKS` keeps its name and
 moved to the highest bit, since upstream gave its own next option the bit it had, so
 a value of `Options::bits()` stored before that update names another option after it.
+That next option is upstream's `CASE_SENSITIVE_REFDEF`, which `Options::all()` now
+turns on with the rest: a consumer that parses with `all()` sees `[foo]` stop
+resolving to `[Foo]: /url`, and names its options one by one to keep labels folding
+case.
 
 The crate has no build script, and an update keeps it that way: a build script
 is built for the host, and its hash reaches the symbols of every crate that
@@ -71,13 +75,17 @@ default.
   the new pipeline; then it merges it and returns the paused merge requests in
   their order. `git intake land --resume` returns them after an interruption.
 
-A downstream change carries the tests that state its behavior: unit tests in
-the module it changes, integration tests under `pulldown-cmark/tests/`, or
-examples in `pulldown-cmark/specs/`, from which `cargo run --example gen-tests
---features gen-tests`, run in `pulldown-cmark/`, regenerates
-`pulldown-cmark/tests/suite/`; upstream's `cargo test --features gen-tests`, which
-the spec files' headers still name, only runs the tests. Verify a change against
-the current `main` before queuing it.
+A downstream change carries the tests that state its behavior, in files of the
+fork's own, so that upstream's changes to its tests and examples merge without a
+conflict: integration tests under `pulldown-cmark/tests/`, in a file upstream does
+not have, or examples in `pulldown-cmark/specs/downstream.txt`, each naming the
+parser options it needs. Upstream's test modules in `src/` and its spec files stay
+as upstream has them, except an example of upstream's that the fork reads
+otherwise, whose expected output is changed where it stands. From the specs,
+`cargo run --example gen-tests --features gen-tests`, run in `pulldown-cmark/`,
+regenerates `pulldown-cmark/tests/suite/`; upstream's `cargo test --features
+gen-tests`, which the spec files' headers still name, only runs the tests. Verify
+a change against the current `main` before queuing it.
 
 ## Upstream updates
 

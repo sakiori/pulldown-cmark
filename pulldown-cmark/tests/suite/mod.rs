@@ -8,6 +8,7 @@ mod case_sensitive_refdef;
 mod cjk_friendly_emphasis;
 mod container_extensions;
 mod definition_lists;
+mod downstream;
 mod footnotes;
 mod gfm_strikethrough;
 mod gfm_table;

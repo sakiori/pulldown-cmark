@@ -259,21 +259,7 @@ fn wikilinks_test_0023_l210() {
 }
 
 #[test]
-fn wikilinks_test_0024_l220() {
-    let original = r##"| [[first\|second]] |
-|---|
-| [[third\|fourth]] |
-"##;
-    let expected = r##"<table><thead><tr><th><a href="first">second</a></th></tr></thead><tbody>
-<tr><td><a href="third">fourth</a></td></tr>
-</tbody></table>
-"##;
-
-    test_markdown_html(original, expected, "ENABLE_WIKILINKS | ENABLE_TABLES");
-}
-
-#[test]
-fn wikilinks_test_0025_l233() {
+fn wikilinks_test_0024_l219() {
     let original = r##"[[first&#33;second]]
 "##;
     let expected = r##"<p><a href="first&amp;#33;second">first&amp;#33;second</a></p>
