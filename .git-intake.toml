@@ -1,10 +1,10 @@
 integration = "main"
 publish = { remote = "origin", via = "merge-request", queue = "sakiori-merge" }
 install = "cargo fetch --locked"
-# The steps of upstream's .github/workflows/rust.yml, with its RUSTFLAGS, on the stable toolchain
-# and on the MSRV, which needs a rustup toolchain named 1.71.1, and the wasm32-unknown-unknown
-# target for wasm. Where upstream's build script regenerates the suite, the fork runs it as an
-# example (CUSTOM.md).
+# The steps of upstream's .github/workflows/rust.yml, with its RUSTFLAGS, on the Rust that
+# rust-toolchain.toml pins and on the MSRV, which needs a rustup toolchain named 1.71.1, and the
+# wasm32-unknown-unknown target for wasm. Where upstream's build script regenerates the suite, the
+# fork runs it as an example (CUSTOM.md).
 checks = [
   { name = "fmt", run = "cargo fmt --check" },
   { name = "test", run = "export RUSTFLAGS='-D warnings' && cargo build --workspace && cargo test --workspace" },

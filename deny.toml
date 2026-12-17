@@ -1,0 +1,41 @@
+# cargo-deny's checks of the dependencies, which the merge request pipeline's deny and
+# deny-advisories jobs run. Cargo.lock is upstream's and changes only with upstream updates
+# (CUSTOM.md), so an advisory in a locked version is ignored here until an update takes a fixed
+# one. Each ignored advisory reaches only upstream's development crates (bench, dos-fuzzer, fuzz)
+# or the parser's dev dependencies; none reaches what a consumer of pulldown-cmark or
+# pulldown-cmark-escape builds.
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = [
+  { id = "RUSTSEC-2025-0141", reason = "bincode 1, unmaintained: a dev dependency of the parser only" },
+  { id = "RUSTSEC-2026-0190", reason = "anyhow, Error::downcast_mut: fuzz only" },
+  { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.29, quadratic attribute check: fuzz only, which pins 0.29" },
+  { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.29, NsReader allocation: fuzz only, which pins 0.29" },
+  { id = "RUSTSEC-2026-0204", reason = "crossbeam-epoch, fmt::Pointer: criterion in bench only" },
+  { id = "RUSTSEC-2026-0418", reason = "libz-sys build script writes the environment into the build directory: fuzz only; the runner gives the cache credentials as a file, not as variables, so the environment of a check job holds only its job token, which expires with the job" },
+  { id = "RUSTSEC-2026-0486", reason = "rustix 1, xattr with an empty buffer: fuzz only" },
+  { id = "RUSTSEC-2026-0649", reason = "serde_json RawValue: a dev dependency of the parser, dos-fuzzer, and criterion in bench" },
+  { id = "RUSTSEC-2026-0650", reason = "serde_json nesting depth: a dev dependency of the parser, dos-fuzzer, and criterion in bench" },
+  { id = "RUSTSEC-2026-0659", reason = "serde_json bool map keys: a dev dependency of the parser, dos-fuzzer, and criterion in bench" },
+  { crate = "js-sys@0.3.88", reason = "yanked; criterion in bench only, held by web-sys 0.3.88" },
+  { crate = "wasm-bindgen@0.2.111", reason = "yanked; criterion in bench only, held by web-sys 0.3.88" },
+]
+
+[bans]
+wildcards = "deny"
+# The workspace's development crates are unpublished and name the parser by path alone.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# mozjs, at a fixed revision, for upstream's fuzz crate.
+allow-git = ["https://github.com/servo/mozjs"]
+
+[licenses]
+allow = ["Apache-2.0", "BSD-3-Clause", "ISC", "MIT", "MPL-2.0", "NCSA", "Unicode-3.0", "Zlib"]
+# The development crates are unpublished and carry no licence field.
+private = { ignore = true }

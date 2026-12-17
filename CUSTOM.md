@@ -100,6 +100,27 @@ changes that workflow, such as its feature variants, jobs or the MSRV in
 with `MSRV_IMAGE`, in the same update. Upstream's `.github/` stays as upstream
 has it; it does not run on GitLab.
 
+Two things differ from upstream's checks on purpose. They run on the Rust that
+`rust-toolchain.toml` pins, which `RUST_IMAGE` in `.gitlab-ci.yml` carries,
+where upstream takes stable and nightly as they come; `msrv` alone runs on the
+MSRV, by `MSRV_IMAGE` and `RUSTUP_TOOLCHAIN`. The file also chooses the Rust of
+a maintainer's clone, so `git intake verify` checks an update on the same
+Rust. A new Rust moves the file and the image together; `ci-scripts` fails
+when they differ. Should upstream add a `rust-toolchain.toml` of its own, the
+update meets an add/add conflict there: keep the fork's file.
+
+And cargo-deny checks the dependencies, as `deny.toml` sets it. Its bans,
+sources and licences, the `deny` job, stop a merge request. Its advisories and
+yanked crates, the `deny-advisories` job, only mark it: they come from a
+database that changes between two pipelines and fall on versions that
+`Cargo.lock` fixes, and the lock is upstream's, so a new one would otherwise
+stop every merge request, the merge queue and the update alike. When that job
+fails, find what the crate reaches with `cargo tree -i <crate> -e all`. If it
+reaches only upstream's development crates (bench, dos-fuzzer, fuzz,
+guide/demo) or the parser's dev dependencies, add an ignore with that reason to
+`deny.toml`; otherwise the fix waits for upstream, or is raised there, and the
+job stays failing until an update takes it.
+
 ## Project settings
 
 - Merge method _Fast-forward merge_; _Squash commits when merging_

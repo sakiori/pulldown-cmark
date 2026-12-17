@@ -3,7 +3,7 @@
 # fallback. Host: x86_64 Linux, the group's Linux runners.
 #
 # usage: .gitlab/scripts/install-tools.sh <dir> <tool>...
-#   tools: shellcheck, git-intake, kache
+#   tools: shellcheck, git-intake, kache, cargo-deny
 set -eu
 
 dir=${1:?usage: install-tools.sh <dir> <tool>...}
@@ -49,6 +49,12 @@ for tool in "$@"; do
         af8c4f205bde66cf650efd35d9d912f9d631e3a19cbe410850600186cb9d00f1 "$dir/download"
       tar -xf "$dir/download" -C "$dir/bin" kache kache-engine
       rm "$dir/download"
+      ;;
+    cargo-deny)
+      version=0.22.3
+      unpack "https://github.com/EmbarkStudios/cargo-deny/releases/download/$version/cargo-deny-$version-x86_64-unknown-linux-musl.tar.gz" \
+        f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c \
+        "cargo-deny-$version-x86_64-unknown-linux-musl/cargo-deny"
       ;;
     *)
       echo "unknown tool: $tool" >&2

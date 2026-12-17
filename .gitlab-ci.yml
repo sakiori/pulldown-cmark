@@ -2,11 +2,12 @@
 # they rely on. The fork publishes no releases, so no pipeline builds, tags or publishes anything.
 #
 # - Merge request: the checks of upstream's .github/workflows/rust.yml, as named in
-#   .git-intake.toml, and ci-scripts. An update that git intake opens is verified the same way.
+#   .git-intake.toml, deny, deny-advisories and ci-scripts. An update that git intake opens is verified the same way.
 # - Schedule on main: git-intake-sync takes upstream through a merge request.
 #
-# Upstream also runs its checks on nightly Rust; with the toolchains pinned here, a nightly breakage
-# is upstream's to meet first. Jobs run on one of the group's x86_64 Linux runners: a pipeline that
+# Upstream runs its checks on stable and nightly Rust; here they run on the Rust that
+# rust-toolchain.toml pins, which RUST_IMAGE carries, and a nightly breakage is upstream's to meet
+# first. Jobs run on one of the group's x86_64 Linux runners: a pipeline that
 # GitLab runs for a protected ref, the schedule's on main, on the one tagged linux, which takes
 # protected refs only, the pipelines of an upstream update, whose merge requests come from
 # git-intake/ branches, on the unprotected one tagged linux-intake, the merge queue's pipelines,
@@ -54,7 +55,8 @@ stages:
 
 variables:
   GIT_DEPTH: "1"
-  RUST_IMAGE: rust:1.98.1-trixie@sha256:a8a5f0a1e5fe7dfe1d352591e4a1c7dd2c08fd70475cae872cf3458ba0df0546
+  # The Rust of rust-toolchain.toml.
+  RUST_IMAGE: rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2
   # The minimum supported Rust version, rust-version in pulldown-cmark/Cargo.toml, which upstream's
   # workflow checks.
   MSRV_IMAGE: rust:1.71.1-bookworm@sha256:63beb8d7e6f2fdd69eb8c8df4dda596df844386dfaa2b16d4f09672f34b90cb8
@@ -123,8 +125,6 @@ default:
 
 fmt:
   extends: .check
-  before_script:
-    - rustup component add rustfmt
   cache: []
   script:
     - cargo fmt --check
@@ -163,12 +163,15 @@ test-no-std:
   script:
     - cargo test --no-default-features --features hashbrown
 
-# The default members only: the fuzzers and the benchmarks need a newer Rust.
+# The default members only: the fuzzers and the benchmarks need a newer Rust. RUSTUP_TOOLCHAIN
+# chooses the image's Rust over rust-toolchain.toml's.
 msrv:
   extends:
     - .check
     - .kache
   image: $MSRV_IMAGE
+  variables:
+    RUSTUP_TOOLCHAIN: 1.71.1
   script:
     - cargo build
     - cargo test
@@ -203,11 +206,30 @@ wasm:
   script:
     - cargo build --package pulldown-cmark --target wasm32-unknown-unknown
 
-# The pipeline's scripts: executable in git and shellcheck clean.
+# The dependencies' bans, sources and licences, as deny.toml sets them.
+deny:
+  extends: .check
+  script:
+    - .gitlab/scripts/install-tools.sh "$TOOLS" cargo-deny
+    - '"$TOOLS/bin/cargo-deny" --locked check bans licenses sources'
+
+# The dependencies' advisories and yanked crates, as deny.toml sets them. A new advisory or yank
+# can fall on a version that upstream's Cargo.lock fixes, so it marks the job without stopping the
+# pipeline; CUSTOM.md says what a maintainer does then.
+deny-advisories:
+  extends: .check
+  allow_failure: true
+  script:
+    - .gitlab/scripts/install-tools.sh "$TOOLS" cargo-deny
+    - '"$TOOLS/bin/cargo-deny" --locked check advisories'
+
+# The pipeline's scripts: executable in git and shellcheck clean. And RUST_IMAGE carries the Rust
+# of rust-toolchain.toml, since with another one every job would download that one.
 ci-scripts:
   extends: .check
   cache: []
   script:
+    - 'grep -qx "channel = \"$(echo "$RUST_IMAGE" | sed "s/^rust:\([^-]*\)-.*/\1/")\"" rust-toolchain.toml || { echo "RUST_IMAGE does not carry the Rust of rust-toolchain.toml" >&2; exit 1; }'
     - |
       plain=$(git ls-files -s -- '.gitlab/scripts/*.sh' | grep -v '^100755 ' || true)
       [ -z "$plain" ] || { printf 'not executable in git (git update-index --chmod=+x):\n%s\n' "$plain" >&2; exit 1; }
