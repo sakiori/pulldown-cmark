@@ -4,6 +4,7 @@
 use alloc::{string::String, vec::Vec};
 use core::{cell::Cell, cmp::max, ops::Range};
 
+use crate::parse::gfm_autolinks;
 use crate::{
     cjk::{
         classify_preceding_cjk_friendly_sequence, is_cjk_character,
@@ -1359,28 +1360,15 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
                     LoopInstruction::ContinueAndSkip(0)
                 }
-                b'w' if !bytes[ix..].starts_with(b"www.") => LoopInstruction::ContinueAndSkip(0),
                 b'w' | b':' | b'@' => {
-                    let text = &self.text[..bytes_len];
-                    match scan_extended_autolink_marker(text, start, begin_text, ix) {
-                        Some((marker_start, marker_end)) => {
-                            self.tree
-                                .append_text(begin_text, marker_start, backslash_escaped);
-                            backslash_escaped = false;
-                            let before = self.tree.cur();
-                            self.tree.append(Item {
-                                start: marker_start,
-                                end: marker_end,
-                                body: ItemBody::MaybeAutolink,
-                            });
-                            if byte == b'@' && marker_start == begin_text {
-                                split_email_local_part(&mut self.tree, bytes, before, begin_text);
-                            }
-                            begin_text = marker_end;
-                            LoopInstruction::ContinueAndSkip(marker_end - ix - 1)
-                        }
-                        None => LoopInstruction::ContinueAndSkip(0),
-                    }
+                    LoopInstruction::ContinueAndSkip(gfm_autolinks::append_marker(
+                        &mut self.tree,
+                        &self.text[..bytes_len],
+                        start,
+                        ix,
+                        &mut begin_text,
+                        &mut backslash_escaped,
+                    ))
                 }
                 b'\0' => {
                     // U+0000 must be replaced with U+FFFD
@@ -2835,64 +2823,6 @@ fn create_lut(options: &Options) -> LookupTable {
     }
 }
 
-/// Before an email address whose local part starts right after `_` delimiters
-/// ending at `ix`, splits the local-part text in front of the delimiters off its
-/// text node, as far back as it goes over further `_` delimiters. If they stay
-/// unmatched, inline parsing joins it to the address, the way GitHub's renderer
-/// finds addresses in text that unmatched delimiters are part of. `last` is the
-/// node before the address, which is appended first: emphasis parsing expects
-/// the node after delimiters to have the next index.
-fn split_email_local_part(
-    tree: &mut Tree<Item>,
-    bytes: &[u8],
-    mut last: Option<TreeIndex>,
-    ix: usize,
-) {
-    let mut run_end = ix;
-    while let Some(last_ix) = last {
-        let is_underscore = |item: &Item| {
-            matches!(item.body, ItemBody::MaybeEmphasis(..)) && bytes[item.start] == b'_'
-        };
-        if !is_underscore(&tree[last_ix].item) || tree[last_ix].item.end != run_end {
-            return;
-        }
-        let mut first = last_ix;
-        while first.get() > 1
-            && is_underscore(&tree[first - 1].item)
-            && tree[first - 1].item.end == tree[first].item.start
-        {
-            first = first - 1;
-        }
-        let text_ix = first - 1;
-        let text = &tree[text_ix].item;
-        if tree[text_ix].next != Some(first)
-            || !matches!(text.body, ItemBody::Text { .. })
-            || text.end != tree[first].item.start
-        {
-            return;
-        }
-        let (start, text_start) = (text.start, text.end);
-        let (local_start, _, _) = scan_email_local_part(bytes, start, text_start);
-        if local_start == text_start {
-            return;
-        }
-        if local_start > start {
-            let local_ix = tree.create_node(Item {
-                start: local_start,
-                end: text_start,
-                body: ItemBody::MaybeEmailLocalPart,
-            });
-            tree[local_ix].next = Some(first);
-            tree[text_ix].next = Some(local_ix);
-            tree[text_ix].item.end = local_start;
-            return;
-        }
-        tree[text_ix].item.body = ItemBody::MaybeEmailLocalPart;
-        run_end = start;
-        last = Some(text_ix - 1).filter(|&ix| ix.get() > 0 && tree[ix].next == Some(text_ix));
-    }
-}
-
 fn special_bytes(options: &Options) -> [bool; 256] {
     let mut bytes = [false; 256];
     let standard_bytes = [
@@ -2926,10 +2856,8 @@ fn special_bytes(options: &Options) -> [bool; 256] {
             bytes[byte as usize] = true;
         }
     }
-    if options.contains(Options::ENABLE_AUTOLINKS) {
-        for &byte in b"w:@" {
-            bytes[byte as usize] = true;
-        }
+    for &byte in gfm_autolinks::marker_bytes(options) {
+        bytes[byte as usize] = true;
     }
 
     bytes
@@ -2958,8 +2886,7 @@ type LookupTable = [bool; 256];
 /// `` ` ``, `\`, `&`, `*`, `_`, `!`, `<`, `[`, `]`, `\r`, `\n`, `\0`; additional bytes
 /// are added when their corresponding option is enabled (e.g. `|` with tables,
 /// `~` with strikethrough/subscript, `^` with superscript, `=` with highlight,
-/// `$`/`{`/`}` with math, `.`/`-`/`"`/`'` with smart punctuation, and `w`/`:`/`@`
-/// with extended autolinks).
+/// `$`/`{`/`}` with math, and `.`/`-`/`"`/`'` with smart punctuation).
 /// It is guaranteed not call the callback on other bytes.
 /// Whenever `callback(ix, byte)` returns a `ContinueAndSkip(n)` value, the callback
 /// will not be called with an index that is less than `ix + n + 1`.
@@ -3189,10 +3116,8 @@ mod simd {
                 add_lookup_byte(&mut lookup, byte);
             }
         }
-        if options.contains(Options::ENABLE_AUTOLINKS) {
-            for &byte in b"w:@" {
-                add_lookup_byte(&mut lookup, byte);
-            }
+        for &byte in crate::parse::gfm_autolinks::marker_bytes(options) {
+            add_lookup_byte(&mut lookup, byte);
         }
 
         lookup

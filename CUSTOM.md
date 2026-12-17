@@ -4,7 +4,7 @@
 [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark) that follows
 upstream `main`. It is the one parser of documents that are edited and written
 back byte for byte, which needs every element's source range to be exact. The
-fork carries its fixes and features in pulldown-cmark's own code and sends
+fork carries its fixes and features in the parser's crate and sends
 nothing upstream; a downstream change is dropped only when upstream fixes the
 same thing itself. This file holds the rules for maintaining the fork that the
 repository itself does not show. What a change does and why is in its commit.
@@ -37,6 +37,62 @@ binaries. A consumer that commits such a binary and compares it with a rebuild
 needs them equal, and so also leaves off the `serde` feature, whose derive is a
 proc-macro and does the same. Upstream's `build.rs` only generates the spec
 tests, so it stays where it is and runs as an example.
+
+## Where a downstream change lives
+
+A downstream change lives in a file of the fork's own and touches upstream's
+files only at a few narrow points, such as a call, a match arm or an option, so
+that an upstream change to the code around them merges without a conflict. A
+file of the fork's own says so in its first comment. One that works on the
+parser's private state is a child module of `parse`, in
+`pulldown-cmark/src/parse/`, declared after the imports of `parse.rs`.
+
+- **GFM extended autolinks** (`Options::ENABLE_AUTOLINKS`) are in
+  `pulldown-cmark/src/parse/gfm_autolinks.rs`: the scanners, the marker the
+  first pass leaves and its resolution among the inline items. Upstream's files
+  keep the option in `lib.rs` and, in `parse.rs`, the `ItemBody` variants
+  `MaybeAutolink` and `MaybeEmailLocalPart` with their arms in `is_maybe_inline`
+  and `is_inline`, and call the file in six places. In
+  `firstpass.rs`, the `b'w' | b':' | b'@'` arm of `parse_line` calls
+  `append_marker`, and `special_bytes` and the SIMD `compute_lookup` each take
+  `marker_bytes`. In `parse.rs`, `handle_inline_pass1` calls `autolink_content`
+  once and `handle_extended_autolink` in its `MaybeAutolink` arm, and
+  `handle_inline` ends with `handle_email_autolinks`. The patterns that guard
+  them against super-linear parsing are in `dos-fuzzer/src/downstream.rs`,
+  which `regression_test` calls before upstream's own patterns.
+- **The reference definitions as written** are in
+  `pulldown-cmark/src/source_refdefs.rs`, the type `SourceRefDefs`. It is a
+  field of `Allocations` in `parse.rs`, which `Parser::source_reference_definitions`
+  and `OffsetIter::source_reference_definitions` return, and the first pass
+  pushes each definition to it in `parse_block`, beside upstream's
+  `refdefs.insert_if_not_set`. `lib.rs` declares the module and exports the
+  type.
+
+The other downstream changes still sit inside upstream's files: in functions of
+`pulldown-cmark/src/firstpass.rs`, `parse.rs` and `scanners.rs`, in `lib.rs`
+(the export of `LinkSpans`), in `main.rs` (the `--enable-autolinks` flag), in
+`pulldown-cmark/Cargo.toml` (the crate without a build script) and in the
+examples of upstream's specs that the fork reads otherwise, with their tests in
+`tests/suite/`.
+
+A file of the fork's own ends the conflicts of text, not the dependence on
+upstream's code:
+
+- A child module of `parse` uses the parser's private state, so it stops
+  compiling when upstream renames or reshapes that state, and the update that
+  brings the change fixes the fork's file.
+- Two dependences fail without an error, and only the tests catch them. In
+  `gfm_autolinks.rs`, `split_email_local_part` relies on the delimiter items
+  before an address having consecutive tree indices, and `handle_email_autolinks`
+  relies on the parser running inline parsing again when it enters a link or an
+  image, which is how it finds itself inside one.
+- A call at the end of a list that upstream appends to conflicts when upstream
+  appends there: `marker_bytes` comes after the last option in `special_bytes`
+  and in `compute_lookup`.
+- Because inline parsing runs again on entering each link and image, what a
+  file does there reads no further than the items of that level, or nested
+  links take quadratic time. `pulldown-cmark/tests/linear_time.rs` fails on
+  such growth, at sizes the regressions of `dos-fuzzer` do not reach.
 
 ## Merging into `main`
 
@@ -101,8 +157,12 @@ git intake verify     # optional: the install and checks of .git-intake.toml
 git intake finish     # pushes the update to the merge request
 ```
 
-The downstream changes sit in the parser's core, so conflicts are expected in
-`pulldown-cmark/src/firstpass.rs`, `parse.rs` and `scanners.rs`. Resolve each
+Conflicts are expected where a downstream change still sits inside upstream's
+functions, in `pulldown-cmark/src/firstpass.rs`, `parse.rs` and `scanners.rs`,
+and at the points where upstream's code calls a file of the fork's own
+([Where a downstream change lives](#where-a-downstream-change-lives)); a file of
+the fork's own does not conflict, but follows what upstream changed under it,
+such as a renamed helper. Resolve each
 on its merits, keeping what upstream's change intends and what the downstream
 change guarantees; the fork's tests and upstream's spec tests decide, and the
 merge request's pipeline runs both. A conflict in `pulldown-cmark/tests/suite/`
