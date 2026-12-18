@@ -1,4 +1,7 @@
-//! Tilde runs as cmark-gfm reads them, for [`Options::ENABLE_STRIKETHROUGH`]. Runs flank
+//! Tilde runs as cmark-gfm reads them, for [`Options::ENABLE_STRIKETHROUGH`], with one
+//! known difference in how they pair: GitHub strikes `~~a *a~a b* c~ d~~` through, and
+//! this file leaves its tildes literal, which the last test of
+//! `pulldown-cmark/tests/gfm_strikethrough.rs` states. Runs flank
 //! this way unless subscripts or CJK-friendly emphasis are on, and pair this way unless
 //! subscripts are on, so with CJK-friendly emphasis alone they flank by its rules and
 //! still pair by this file's. This file is the downstream fork's own. In the
@@ -50,8 +53,8 @@ pub(crate) fn can_close(
 
 impl ParserInner<'_> {
     /// Finds the opener that the closing run of `c` matches: by upstream's `find_match`,
-    /// except for a tilde run, which pairs as in cmark-gfm unless subscripts, which read
-    /// tilde runs by their own rule, are on.
+    /// except for a tilde run, which pairs by this file's rule unless subscripts, which
+    /// read tilde runs by their own rule, are on.
     pub(super) fn find_delim_match(
         &mut self,
         c: u8,
@@ -77,8 +80,9 @@ impl ParserInner<'_> {
 pub(super) struct TildeBounds([usize; 6]);
 
 impl InlineStack {
-    /// As in cmark-gfm, a tilde run pairs with the nearest run the rule of three allows, and
-    /// when that one's length differs, it and the runs after it stop being delimiters.
+    /// As in cmark-gfm, but for the difference the file's first comment names, a tilde run
+    /// pairs with the nearest run the rule of three allows, and when that one's length
+    /// differs, it and the runs after it stop being delimiters.
     fn find_tilde_match(
         &mut self,
         tree: &mut Tree<Item>,

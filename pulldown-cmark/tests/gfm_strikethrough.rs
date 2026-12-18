@@ -1,5 +1,5 @@
-// How tilde runs pair, each reading GitHub's, by its Markdown API in `gfm` mode, but for
-// the one the last test says is not.
+// How tilde runs pair. Each reading is GitHub's, by its Markdown API in `gfm` mode, except
+// the last test's, which is not GitHub's.
 
 #![cfg(feature = "html")]
 

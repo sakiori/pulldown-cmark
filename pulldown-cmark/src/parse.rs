@@ -48,6 +48,7 @@ use crate::{
 
 // The downstream fork's own files, which CUSTOM.md lists.
 pub(crate) mod gfm_autolinks;
+mod gfm_footnotes;
 pub(crate) mod gfm_tables;
 pub(crate) mod gfm_tildes;
 pub(crate) mod link_spans;
@@ -784,25 +785,11 @@ impl<'input> ParserInner<'input> {
                             // to a defined link?
                             let scan_result =
                                 scan_reference(&self.tree, block_text, cur_ix, self.options);
-                            // As on GitHub, a label no definition answers leaves `[^a]` a
-                            // footnote reference, and the brackets after it are read anew.
-                            let scan_result = match scan_result {
-                                RefScan::LinkLabel(label, _)
-                                    if self.options.has_gfm_footnotes()
-                                        && self.allocs.refdefs.get(&label).is_none()
-                                        && self.closes_defined_footnote(tos.node, cur_ix) =>
-                                {
-                                    RefScan::UnexpectedFootnote
-                                }
-                                other => other,
-                            };
-                            // A footnote label after brackets makes no shortcut of them.
-                            if matches!(scan_result, RefScan::UnexpectedFootnote)
-                                && self.options.has_gfm_footnotes()
-                                && !self.closes_defined_footnote(tos.node, cur_ix)
-                            {
+                            let Some(scan_result) =
+                                self.footnote_beside_brackets(scan_result, tos.node, cur_ix)
+                            else {
                                 continue;
-                            }
+                            };
                             // A collapsed reference (`[label][]`) extends through the
                             // trailing `[]`, unlike a shortcut (`[label]`). Remember the
                             // end of that `[]` so the emitted span (and the span handed
@@ -1110,17 +1097,6 @@ impl<'input> ParserInner<'input> {
         }
 
         None
-    }
-
-    /// Whether the brackets from `open` to `close` are a reference to a defined footnote.
-    fn closes_defined_footnote(&self, open: TreeIndex, close: TreeIndex) -> bool {
-        let start = self.tree[open].item.end - 1;
-        let end = self.tree[close].item.end;
-        matches!(
-            scan_link_label(&self.tree, &self.text[start..end], self.options),
-            Some((ix, ReferenceLabel::Footnote(label)))
-                if start + ix == end && self.allocs.footdefs.contains(&label)
-        )
     }
 
     fn handle_emphasis_and_hard_break(&mut self) {

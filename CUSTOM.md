@@ -96,8 +96,9 @@ parser's private state is a child module of `parse`, in
   `gfm_autolinks.rs`: `cell_autolink_text` calls its `make_autolink_text`.
 - **Tilde runs as cmark-gfm reads them** are in
   `pulldown-cmark/src/parse/gfm_tildes.rs`: how a run of tildes flanks, and
-  which earlier run it pairs with. Upstream's files call the file in three
-  places: in `firstpass.rs`, `delim_run_can_open` and `delim_run_can_close`
+  which earlier run it pairs with, but for the one input the file's first
+  comment names, which GitHub reads otherwise. Upstream's files call the file
+  in three places: in `firstpass.rs`, `delim_run_can_open` and `delim_run_can_close`
   each return what `can_open` and `can_close` decide, before upstream's own
   rules for tildes, which still read them when subscripts or CJK-friendly
   emphasis are on; in `parse.rs`, `handle_emphasis_and_hard_break` finds the
@@ -108,6 +109,13 @@ parser's private state is a child module of `parse`, in
   subscripts off, since subscripts pair tilde runs by upstream's rule: the
   `time_needed` of upstream's `dos-fuzzer/src/main.rs` parses with every
   option but the file's `options_off`.
+- **A footnote reference beside other brackets** is read in
+  `pulldown-cmark/src/parse/gfm_footnotes.rs`: `[^a][b]` with a defined
+  footnote and no definition of `b`, and `[b][^a]`, where a footnote label after
+  a pair of brackets, defined or not, makes no shortcut link of them. Upstream's `parse.rs` calls the
+  file in one place: `handle_inline_pass1` passes what `scan_reference` found
+  through `footnote_beside_brackets`, in the statement after that call, and
+  goes on to the next item when it returns nothing.
 
 The other downstream changes still sit inside upstream's files: in functions of
 `pulldown-cmark/src/firstpass.rs`, `parse.rs` and `scanners.rs`, in `main.rs`
@@ -154,7 +162,10 @@ upstream's code:
   are off: `push` lowers it to the length of the stack, and `find_match`,
   which raises it, is given a tilde run only with subscripts on. The file
   reads and writes it for one fixed run length, so it would still be one mark
-  if upstream split it by length.
+  if upstream split it by length. In `gfm_footnotes.rs`,
+  `footnote_beside_brackets` relies on upstream reading the
+  `RefScan::UnexpectedFootnote` it returns as brackets with no label after
+  them, which may be a shortcut or a footnote reference of their own.
 - A call at the end of a list that upstream appends to conflicts when upstream
   appends there: `marker_bytes` comes after the last option in `special_bytes`
   and in `compute_lookup`.

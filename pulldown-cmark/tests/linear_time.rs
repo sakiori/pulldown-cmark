@@ -86,7 +86,7 @@ fn tilde_runs_that_pair_with_none_parse_in_linear_time() {
     // run is there to look over. Subscripts are off: with them on, upstream pairs tilde
     // runs. Without the memory the time grows with the square of the length from a few
     // kilobytes on, so the sizes are small enough for a failing run to be short: from
-    // 3 KB to 200 KB the time grew over 30 times as much as the reference's, and the
+    // 3 KB to 200 KB the time grew about 30 times as much as the reference's, and the
     // larger input, which parses in 2 ms, or 30 ms in a debug build, took 0.2 s, or over
     // 2 s in a debug build. One parse of it over the ceiling fails the test at once.
     const SMALL: usize = 3_125;
