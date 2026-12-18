@@ -102,7 +102,12 @@ parser's private state is a child module of `parse`, in
   rules for tildes, which still read them when subscripts or CJK-friendly
   emphasis are on; in `parse.rs`, `handle_emphasis_and_hard_break` finds the
   opener of a closing run with `find_delim_match`, where upstream calls
-  `find_match`.
+  `find_match`, and `InlineStack` has one field of the file's, `tilde_bounds`.
+  The patterns that guard the pairing against super-linear parsing are in
+  `dos-fuzzer/src/downstream.rs` with the autolinks' and are parsed with
+  subscripts off, since subscripts pair tilde runs by upstream's rule: the
+  `time_needed` of upstream's `dos-fuzzer/src/main.rs` parses with every
+  option but the file's `options_off`.
 
 The other downstream changes still sit inside upstream's files: in functions of
 `pulldown-cmark/src/firstpass.rs`, `parse.rs` and `scanners.rs`, in `main.rs`
@@ -137,16 +142,27 @@ upstream's code:
   given the row past its indentation. In `gfm_tildes.rs`, `can_open` and
   `can_close` decide only what upstream's checks before their calls left
   open, the ends of the text, table cells and CJK-friendly emphasis, so a rule
-  for tildes that upstream adds above the calls is read first; and
-  `find_tilde_match` relies on the lower bounds of the inline stack meaning
-  what they mean to upstream's `find_match`.
+  for tildes that upstream adds above the calls is read first, and one it
+  adds below them applies only with subscripts or CJK-friendly emphasis on,
+  never with strikethrough alone. `find_tilde_match` keeps lower bounds of
+  its own in `tilde_bounds`, one for each length of a closing run modulo 3
+  and for whether it can also open, since upstream's table has one bound for
+  tildes of every length. It uses that bound of upstream's as a mark of how
+  far the inline stack was cut since its last call, and so relies on
+  upstream's `truncate` lowering it with every other bound, on `pop_all`
+  resetting it, and on nothing outside the file raising it while subscripts
+  are off: `push` lowers it to the length of the stack, and `find_match`,
+  which raises it, is given a tilde run only with subscripts on. The file
+  reads and writes it for one fixed run length, so it would still be one mark
+  if upstream split it by length.
 - A call at the end of a list that upstream appends to conflicts when upstream
   appends there: `marker_bytes` comes after the last option in `special_bytes`
   and in `compute_lookup`.
 - Because inline parsing runs again on entering each link and image, what a
   file does there reads no further than the items of that level, or nested
   links take quadratic time. `pulldown-cmark/tests/linear_time.rs` fails on
-  such growth, at sizes the regressions of `dos-fuzzer` do not reach.
+  such growth, at sizes the regressions of `dos-fuzzer` do not reach, and on
+  tilde runs that pair with none of the open runs.
 - Three calls cost time where the code they replaced cost none, and it shows
   only on documents of one kind of thing. With autolinks on,
   `handle_email_autolinks` walks the resolved items of every block: up to 7% of

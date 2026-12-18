@@ -1,5 +1,7 @@
-//! Tilde runs as cmark-gfm reads them, for [`Options::ENABLE_STRIKETHROUGH`] without a
-//! dialect that reads tildes otherwise. This file is the downstream fork's own. In the
+//! Tilde runs as cmark-gfm reads them, for [`Options::ENABLE_STRIKETHROUGH`]. Runs flank
+//! this way unless subscripts or CJK-friendly emphasis are on, and pair this way unless
+//! subscripts are on, so with CJK-friendly emphasis alone they flank by its rules and
+//! still pair by this file's. This file is the downstream fork's own. In the
 //! first pass, upstream's `delim_run_can_open` and `delim_run_can_close` return what
 //! [`can_open`] and [`can_close`] decide, before their own rules for tildes; among the
 //! inline items, `handle_emphasis_and_hard_break` finds the opener of a closing run with
@@ -66,6 +68,14 @@ impl ParserInner<'_> {
     }
 }
 
+/// For each kind of closing tilde run, the index in the inline stack below which no run
+/// pairs with it. The rule of three tells the kinds apart by the run's length modulo 3
+/// and by whether the run can also open, which is all a closing run brings to it. Upstream
+/// keeps such bounds for `*` and `_` in `InlineStack::lower_bounds`, and one for tildes of
+/// every length, which fits its rule that only runs of the same length pair.
+#[derive(Debug, Clone, Default)]
+pub(super) struct TildeBounds([usize; 6]);
+
 impl InlineStack {
     /// As in cmark-gfm, a tilde run pairs with the nearest run the rule of three allows, and
     /// when that one's length differs, it and the runs after it stop being delimiters.
@@ -75,40 +85,47 @@ impl InlineStack {
         run_length: usize,
         both: bool,
     ) -> Option<InlineEl> {
-        let lowerbound = min(
-            self.stack.len(),
-            self.get_lowerbound(b'~', run_length, both),
-        );
-        let mut seen = false;
+        // Upstream's bound for tildes serves as a mark here: this function leaves it at
+        // the length of the stack, and upstream lowers every bound when it cuts the stack,
+        // so it is now the length below which the stack is as this function last left it.
+        // A bound above it speaks of runs that are gone.
+        let unchanged = min(self.stack.len(), self.get_lowerbound(b'~', 0, true));
+        for bound in &mut self.tilde_bounds.0 {
+            *bound = min(*bound, unchanged);
+        }
+        let kind = run_length % 3 + 3 * usize::from(both);
+        let lowerbound = self.tilde_bounds.0[kind];
         let found = self.stack[lowerbound..].iter().rposition(|el| {
-            seen |= el.c == b'~';
             el.c == b'~'
                 && (!both && !el.both
                     || (run_length + el.run_length) % 3 != 0
                     || run_length % 3 == 0)
         });
-        let Some(found) = found else {
-            if !seen {
-                self.set_lowerbound(b'~', run_length, both, self.stack.len());
+        let matching_el = found.and_then(|found| {
+            let matching_ix = lowerbound + found;
+            let matching_el = self.stack[matching_ix].clone();
+            let matches = matching_el.run_length == run_length;
+            let first_literal = if matches {
+                matching_ix + 1
+            } else {
+                matching_ix
+            };
+            for el in &self.stack[first_literal..] {
+                for i in 0..el.count {
+                    tree[el.start + i].item.body = ItemBody::Text {
+                        backslash_escaped: false,
+                    };
+                }
             }
-            return None;
-        };
-        let matching_ix = lowerbound + found;
-        let matching_el = self.stack[matching_ix].clone();
-        let matches = matching_el.run_length == run_length;
-        let first_literal = if matches {
-            matching_ix + 1
-        } else {
-            matching_ix
-        };
-        for el in &self.stack[first_literal..] {
-            for i in 0..el.count {
-                tree[el.start + i].item.body = ItemBody::Text {
-                    backslash_escaped: false,
-                };
-            }
+            self.truncate(matching_ix);
+            matches.then_some(matching_el)
+        });
+        if found.is_none() {
+            // No run of the stack pairs with a run of this kind, nor will one while it
+            // stays there: the next such run looks only at what is pushed from here on.
+            self.tilde_bounds.0[kind] = self.stack.len();
         }
-        self.truncate(matching_ix);
-        matches.then_some(matching_el)
+        self.set_lowerbound(b'~', 0, true, self.stack.len());
+        matching_el
     }
 }

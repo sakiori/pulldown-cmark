@@ -1822,6 +1822,7 @@ struct InlineStack {
     // in the stack with index smaller than
     // `lower_bounds[InlineStack::TILDES]`.
     lower_bounds: [usize; 11],
+    tilde_bounds: gfm_tildes::TildeBounds,
 }
 
 impl InlineStack {

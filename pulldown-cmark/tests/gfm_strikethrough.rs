@@ -1,4 +1,5 @@
-// How tilde runs pair, each reading GitHub's, by its Markdown API in `gfm` mode.
+// How tilde runs pair, each reading GitHub's, by its Markdown API in `gfm` mode, but for
+// the one the last test says is not.
 
 #![cfg(feature = "html")]
 
@@ -38,4 +39,49 @@ fn a_tilde_run_pairs_with_the_nearest_run_it_can() {
         );
         assert_eq!(out, format!("<p>{expected}</p>\n"), "input: {input:?}");
     }
+}
+
+#[test]
+fn a_tilde_run_pairs_after_the_open_runs_it_passed_over_are_gone() {
+    // `a~a` pairs with none of the runs open before it, which the parser remembers. What
+    // it remembers holds no longer than those runs stay open: once emphasis, a link or
+    // the end of the paragraph has closed them, `b~` pairs with the `~` opened since. The
+    // last case is a run of another kind, which what was remembered says nothing about.
+    for (input, expected) in [
+        (
+            "*x ~~a a~a* ~b b~c",
+            "<p><em>x ~~a a~a</em> <del>b b</del>c</p>\n",
+        ),
+        (
+            "[~~a a~a](x) ~b b~c",
+            "<p><a href=\"x\">~~a a~a</a> <del>b b</del>c</p>\n",
+        ),
+        (
+            "~~a a~a\n\n~b b~c",
+            "<p>~~a a~a</p>\n<p><del>b b</del>c</p>\n",
+        ),
+        ("~~a a~a b~~", "<p><del>a a~a b</del></p>\n"),
+    ] {
+        let mut out = String::new();
+        html::push_html(
+            &mut out,
+            Parser::new_ext(input, Options::ENABLE_STRIKETHROUGH),
+        );
+        assert_eq!(out, expected, "input: {input:?}");
+    }
+}
+
+#[test]
+fn a_tilde_run_that_cannot_open_is_not_bound_by_one_that_can() {
+    // `a~a` can open and close and pairs with none of the open runs, which the parser
+    // remembers for runs of that kind alone. `c~` is as long and cannot open, so the rule
+    // of three lets it reach the `~~`, and as their lengths differ, both stay literal and
+    // `d~~` finds no run to pair with: the reading the parser had before it remembered
+    // anything. It is not GitHub's, which strikes the whole paragraph through.
+    let mut out = String::new();
+    html::push_html(
+        &mut out,
+        Parser::new_ext("~~a *a~a b* c~ d~~", Options::ENABLE_STRIKETHROUGH),
+    );
+    assert_eq!(out, "<p>~~a <em>a~a b</em> c~ d~~</p>\n");
 }

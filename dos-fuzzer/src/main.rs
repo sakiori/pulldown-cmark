@@ -501,7 +501,7 @@ fn sample_pattern(
 fn time_needed(sample: &str) -> Duration {
     // perform actual time measurement
     let clock = Clock::<ThreadCpuTime>::now();
-    let parser = Parser::new_ext(sample, Options::all());
+    let parser = Parser::new_ext(sample, Options::all() - downstream::options_off());
     parser.for_each(|evt| {
         black_box::black_box(evt);
     });
