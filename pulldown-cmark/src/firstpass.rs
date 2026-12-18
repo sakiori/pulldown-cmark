@@ -135,9 +135,12 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             if let Some((ch, index, indent)) = line_start.scan_list_marker_with_indent(outer_indent)
             {
                 let after_marker_index = start_ix + line_start.bytes_scanned();
-                self.continue_list(start_ix + save.bytes_scanned(), container_start, ch, index);
+                // `outer_indent` is columns, not bytes. Subtracting it from a
+                // source offset can land on the previous line (issue 983).
+                let item_start = start_ix + save.bytes_scanned();
+                self.continue_list(item_start, ch, index);
                 self.tree.append(Item {
-                    start: container_start,
+                    start: item_start,
                     end: after_marker_index, // will get updated later if item not empty
                     body: ItemBody::ListItem(indent),
                 });
@@ -1818,9 +1821,9 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         self.begin_list_item = None;
     }
 
-    /// Continue an existing list or start a new one at `start` if there's not an
-    /// open list that matches. A list that doesn't match ends at `indent_start`.
-    fn continue_list(&mut self, indent_start: usize, start: usize, ch: u8, index: u64) {
+    /// Continue an existing list or start a new one if there's not an open
+    /// list that matches.
+    fn continue_list(&mut self, start: usize, ch: u8, index: u64) {
         self.finish_empty_list_item();
         if let Some(node_ix) = self.tree.peek_up() {
             if let ItemBody::List(ref list_flags, existing_ch, _) = self.tree[node_ix].item.body {
@@ -1833,7 +1836,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 }
             }
             // TODO: this is not the best choice for end; maybe get end from last list item.
-            self.finish_list(indent_start);
+            self.finish_list(start);
         }
         self.tree.append(Item {
             start,

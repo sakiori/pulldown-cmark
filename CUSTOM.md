@@ -30,6 +30,13 @@ turns on with the rest: a consumer that parses with `all()` sees `[foo]` stop
 resolving to `[Foo]: /url`, and names its options one by one to keep labels folding
 case.
 
+A list and its items start where upstream starts them, at the indentation
+before the marker: in `  * a` the list's range starts at 0, where the fork once
+started it at the marker, at 2. A consumer that wants the marker skips the
+spaces and tabs at the start of the range. One item still starts elsewhere than
+upstream's: an item that holds nothing but a task list marker keeps the marker
+inside its range, so in `- [x]` it starts at 0 where upstream's starts at 5.
+
 The crate has no build script, and an update keeps it that way: a build script
 is built for the host, and its hash reaches the symbols of every crate that
 depends on it, so one source built for WebAssembly on two hosts would give two
@@ -118,10 +125,10 @@ parser's private state is a child module of `parse`, in
   goes on to the next item when it returns nothing.
 
 The other downstream changes still sit inside upstream's files: in functions of
-`pulldown-cmark/src/firstpass.rs`, `parse.rs` and `scanners.rs`, in `main.rs`
-(the `--enable-autolinks` flag), in `pulldown-cmark/Cargo.toml` (the crate
-without a build script) and in the examples of upstream's specs that the fork
-reads otherwise, with their tests in `tests/suite/`.
+`pulldown-cmark/src/firstpass.rs`, `parse.rs` and `scanners.rs`, in
+`pulldown-cmark/Cargo.toml` (the crate without a build script) and in the
+examples of upstream's specs that the fork reads otherwise, with their tests in
+`tests/suite/`.
 
 A file of the fork's own ends the conflicts of text, not the dependence on
 upstream's code:
