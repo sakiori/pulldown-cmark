@@ -279,8 +279,9 @@ The pipeline is built from the components of the shared CI flow,
 [sakiori-oss/ci](https://gitlab.com/sakiori-oss/ci), pinned to one version in
 every `include` line of `.gitlab-ci.yml`; its README says what each component
 does and what it relies on. That version pins every tool and job image. The
-group's Renovate bot raises it, all lines together, and moves nothing else
-(`renovate.json5`): upstream's dependencies arrive with upstream updates.
+group's Renovate bot raises it, all lines together, and moves nothing else, by
+the rules of the project that runs it: upstream's dependencies arrive with
+upstream updates.
 
 Two things differ from upstream's checks on purpose. They run on the Rust that
 `rust-toolchain.toml` pins, where upstream takes stable and nightly as they
