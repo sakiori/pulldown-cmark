@@ -15,15 +15,15 @@
 # defaults; the flow's version pins every tool and image.
 
 include:
-  - component: gitlab.com/sakiori-oss/ci/pipeline@0.12.0
+  - component: gitlab.com/sakiori-oss/ci/pipeline@0.14.0
     inputs:
       skip:
         # Merge request pipelines and the default branch's schedule run; no other pipeline does.
         - if: $CI_PIPELINE_SOURCE != "merge_request_event" && ($CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH || $CI_PIPELINE_SOURCE != "schedule")
           when: never
-  - component: gitlab.com/sakiori-oss/ci/rust@0.12.0
-  - component: gitlab.com/sakiori-oss/ci/tools@0.12.0
-  - component: gitlab.com/sakiori-oss/ci/upstream-sync@0.12.0
+  - component: gitlab.com/sakiori-oss/ci/rust@0.14.0
+  - component: gitlab.com/sakiori-oss/ci/tools@0.14.0
+  - component: gitlab.com/sakiori-oss/ci/upstream-sync@0.14.0
     inputs:
       stage: check
       rules:
